@@ -49,6 +49,9 @@ function doGet(e) {
         troc: getSheetRawValues('Troc_Annonces'),
         gosport: getSheetRawValues('Partenaire_GOSport'),
         partenaires: getSheetRawValues('Partenaires'),
+        evenements: getSheetRawValues('Evenements_Club'),
+        coursGroupes: getSheetRawValues('Cours_Groupes'),
+        datesCalendrier: getSheetRawValues('DatesCalendrier'),
         clubInfo: getClubInfoSheetValues()
       };
     } else if (action === 'getAdherents' || action === 'adherents') {
@@ -61,6 +64,12 @@ function doGet(e) {
       result = { success: true, data: getSheetRawValues('Partenaire_GOSport') };
     } else if (action === 'getPartenaires' || action === 'partenaires') {
       result = { success: true, data: getSheetRawValues('Partenaires') };
+    } else if (action === 'getEvenements' || action === 'evenements') {
+      result = { success: true, data: getSheetRawValues('Evenements_Club') };
+    } else if (action === 'getCoursGroupes' || action === 'coursGroupes') {
+      result = { success: true, data: getSheetRawValues('Cours_Groupes') };
+    } else if (action === 'getDatesCalendrier' || action === 'datesCalendrier') {
+      result = { success: true, data: getSheetRawValues('DatesCalendrier') };
     } else if (action === 'getClubInfo' || action === 'clubinfo') {
       result = { success: true, data: getClubInfoSheetValues() };
     } else {
@@ -96,6 +105,14 @@ function doPost(e) {
       return handleSavePartenaire(json);
     } else if (action === 'deletePartenaire') {
       return handleDeletePartenaire(json);
+    } else if (action === 'saveEvenement') {
+      return handleSaveEvenement(json);
+    } else if (action === 'deleteEvenement') {
+      return handleDeleteEvenement(json);
+    } else if (action === 'saveCoursGroupe') {
+      return handleSaveCoursGroupe(json);
+    } else if (action === 'deleteCoursGroupe') {
+      return handleDeleteCoursGroupe(json);
     } else if (action === 'requestAdherentOtp') {
       return handleRequestAdherentOtp(json);
     } else if (action === 'verifyAdherentOtp') {
@@ -283,7 +300,7 @@ function handleSaveClubInfo(payload) {
     ["Horaires Permanence", info.horairesPermanence || ""],
     ["Libellé Permanences Pédagogiques", info.permanencePedagogiqueLibelle || "Permanences pédagogiques"],
     ["Afficher Permanences Pédagogiques", info.permanencePedagogiqueVisible !== false ? "OUI" : "NON"],
-    ["Message Accès Badge", info.badgeAccesMessage || "Accès sécurisé par badge"],
+    ["Message Accès Badge", info.badgeAccesMessage || "Accès par clé électronique (personnelle ou boîte à clé)"],
     ["Message Ouverture Courts", info.ouvertureCourtsMessage || "Courts ouverts 7j/7"],
     ["Afficher Accès Badge", info.badgeAccesVisible !== false ? "OUI" : "NON"],
     ["Modalités Paiement", info.modalitesPaiement || ""],
@@ -571,6 +588,156 @@ function handleDeletePartenaire(payload) {
   return createJsonResponse({ success: false, error: 'Partenaire introuvable.' });
 }
 
+function ensureEvenementsSheet() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sheet = ss.getSheetByName('Evenements_Club');
+  var fullHeaders = [
+    'ID', 'Titre', 'Type', 'Date_Debut', 'Date_Fin',
+    'Heure_Debut', 'Heure_Fin', 'Lieu', 'Description',
+    'Photo_URL', 'Affiche_URL', 'Lien_Inscription', 'Tarif_Info', 'Actif',
+    'Remplace_Cours', 'Groupes_Concernes', 'Activite_Speciale'
+  ];
+  if (!sheet) {
+    sheet = ss.insertSheet('Evenements_Club');
+    sheet.setTabColor('#10B981');
+    sheet.appendRow(fullHeaders);
+    sheet.setFrozenRows(1);
+  } else if (sheet.getLastColumn() < fullHeaders.length) {
+    var curCols = Math.max(1, sheet.getLastColumn());
+    var headerRow = sheet.getRange(1, 1, 1, curCols).getValues()[0];
+    for (var c = headerRow.length; c < fullHeaders.length; c++) {
+      sheet.getRange(1, c + 1).setValue(fullHeaders[c]);
+    }
+  }
+  return sheet;
+}
+
+function handleSaveEvenement(payload) {
+  var sheet = ensureEvenementsSheet();
+  var ev = payload.evenement || payload || {};
+  var titreTrim = String(ev.titre || '').trim();
+  if (!titreTrim) return createJsonResponse({ success: false, error: "Le titre de l'évènement est obligatoire." });
+  var id = String(ev.id || ('evt-' + Date.now())).trim();
+  var rows = sheet.getDataRange().getValues();
+  var matchRowIdx = -1;
+  for (var i = 1; i < rows.length; i++) {
+    if (String(rows[i][0] || '').trim() === id) {
+      matchRowIdx = i;
+      break;
+    }
+  }
+  var groupesStr = Array.isArray(ev.groupesConcernes)
+    ? ev.groupesConcernes.join(', ')
+    : String(ev.groupesConcernes || '').trim();
+  var rowArr = [
+    safeCellValue(id),
+    safeCellValue(titreTrim),
+    safeCellValue(String(ev.type || 'Animation').trim()),
+    safeCellValue(String(ev.dateDebut || '').trim()),
+    safeCellValue(String(ev.dateFin || '').trim()),
+    safeCellValue(String(ev.heureDebut || '').trim()),
+    safeCellValue(String(ev.heureFin || '').trim()),
+    safeCellValue(String(ev.lieu || '').trim()),
+    safeCellValue(String(ev.description || '').trim()),
+    safeCellValue(String(ev.photoUrl || '').trim()),
+    safeCellValue(String(ev.afficheUrl || '').trim()),
+    safeCellValue(String(ev.lienInscription || '').trim()),
+    safeCellValue(String(ev.tarifInfo || '').trim()),
+    (ev.actif === false || String(ev.actif || '').toUpperCase() === 'NON') ? 'NON' : 'OUI',
+    (ev.remplaceCours === true || String(ev.remplaceCours || '').toUpperCase() === 'OUI') ? 'OUI' : 'NON',
+    safeCellValue(groupesStr),
+    safeCellValue(String(ev.activiteSpeciale || '').trim())
+  ];
+  if (matchRowIdx >= 1) {
+    sheet.getRange(matchRowIdx + 1, 1, 1, rowArr.length).setValues([rowArr]);
+    return createJsonResponse({ success: true, id: id, updated: true });
+  }
+  sheet.appendRow(rowArr);
+  return createJsonResponse({ success: true, id: id, created: true });
+}
+
+function handleDeleteEvenement(payload) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sheet = ss.getSheetByName('Evenements_Club');
+  if (!sheet) return createJsonResponse({ success: false, error: 'Onglet Evenements_Club introuvable.' });
+  var id = String(payload.id || '').trim();
+  var rows = sheet.getDataRange().getValues();
+  for (var i = 1; i < rows.length; i++) {
+    if (String(rows[i][0] || '').trim() === id) {
+      sheet.deleteRow(i + 1);
+      return createJsonResponse({ success: true, id: id });
+    }
+  }
+  return createJsonResponse({ success: false, error: 'Évènement introuvable.' });
+}
+
+function ensureCoursGroupesSheet() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sheet = ss.getSheetByName('Cours_Groupes');
+  if (!sheet) {
+    sheet = ss.insertSheet('Cours_Groupes');
+    sheet.setTabColor('#8B5CF6');
+    sheet.appendRow([
+      'ID', 'Groupe', 'Jour', 'Heure_Debut', 'Heure_Fin', 'Lieu',
+      'Enseignants', 'Hors_Vacances', 'Date_Debut_Saison', 'Date_Fin_Saison', 'Description', 'Actif'
+    ]);
+    sheet.setFrozenRows(1);
+  }
+  return sheet;
+}
+
+function handleSaveCoursGroupe(payload) {
+  var sheet = ensureCoursGroupesSheet();
+  var cg = payload.coursGroupe || payload || {};
+  var groupeTrim = String(cg.groupeNom || cg.groupe || '').trim();
+  if (!groupeTrim) return createJsonResponse({ success: false, error: "Le nom du groupe est obligatoire." });
+  var id = String(cg.id || ('cours-' + Date.now())).trim();
+  var rows = sheet.getDataRange().getValues();
+  var matchRowIdx = -1;
+  for (var i = 1; i < rows.length; i++) {
+    if (String(rows[i][0] || '').trim() === id) {
+      matchRowIdx = i;
+      break;
+    }
+  }
+  var enseignantsStr = Array.isArray(cg.enseignants) ? cg.enseignants.join(', ') : String(cg.enseignants || '').trim();
+  var rowArr = [
+    safeCellValue(id),
+    safeCellValue(groupeTrim),
+    safeCellValue(String(cg.jour || 'Mercredi').trim()),
+    safeCellValue(String(cg.heureDebut || '').trim()),
+    safeCellValue(String(cg.heureFin || '').trim()),
+    safeCellValue(String(cg.lieu || '').trim()),
+    safeCellValue(enseignantsStr),
+    (cg.horsVacancesScolaires === false || String(cg.horsVacancesScolaires || '').toUpperCase() === 'NON') ? 'NON' : 'OUI',
+    safeCellValue(String(cg.dateDebutSaison || '').trim()),
+    safeCellValue(String(cg.dateFinSaison || '').trim()),
+    safeCellValue(String(cg.description || '').trim()),
+    (cg.actif === false || String(cg.actif || '').toUpperCase() === 'NON') ? 'NON' : 'OUI'
+  ];
+  if (matchRowIdx >= 1) {
+    sheet.getRange(matchRowIdx + 1, 1, 1, rowArr.length).setValues([rowArr]);
+    return createJsonResponse({ success: true, id: id, updated: true });
+  }
+  sheet.appendRow(rowArr);
+  return createJsonResponse({ success: true, id: id, created: true });
+}
+
+function handleDeleteCoursGroupe(payload) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sheet = ss.getSheetByName('Cours_Groupes');
+  if (!sheet) return createJsonResponse({ success: false, error: 'Onglet Cours_Groupes introuvable.' });
+  var id = String(payload.id || '').trim();
+  var rows = sheet.getDataRange().getValues();
+  for (var i = 1; i < rows.length; i++) {
+    if (String(rows[i][0] || '').trim() === id) {
+      sheet.deleteRow(i + 1);
+      return createJsonResponse({ success: true, id: id });
+    }
+  }
+  return createJsonResponse({ success: false, error: 'Groupe de cours introuvable.' });
+}
+
 function autoriserEnvoiEmails() {
   Logger.log("Quota e-mail restant aujourd'hui : " + MailApp.getRemainingDailyQuota());
 }
@@ -852,9 +1019,10 @@ function handleVerifyAdherentOtp(payload) {
     familyLicences.unshift(canonicalLic);
   }
 
-  var PORTAL_SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
   var now = Date.now();
-  var expiresAt = now + PORTAL_SESSION_TTL_MS;
+  var dNow = new Date(now);
+  var seasonEndYear = dNow.getMonth() >= 8 ? dNow.getFullYear() + 1 : dNow.getFullYear();
+  var expiresAt = new Date(seasonEndYear, 7, 31, 23, 59, 59, 999).getTime();
   var sessionToken = Utilities.getUuid() + '-' + Utilities.getUuid().slice(0, 8);
   var sessionData = {
     verifiedLicence: canonicalLic,

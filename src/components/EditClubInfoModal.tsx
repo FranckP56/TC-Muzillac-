@@ -84,7 +84,7 @@ export const EditClubInfoModal: React.FC<EditClubInfoModalProps> = ({
     horairesPermanence: clubInfo.horairesPermanence || 'Mercredi après-midi & Samedi matin',
     permanencePedagogiqueLibelle: clubInfo.permanencePedagogiqueLibelle || 'Permanences pédagogiques',
     permanencePedagogiqueVisible: clubInfo.permanencePedagogiqueVisible !== false,
-    badgeAccesMessage: clubInfo.badgeAccesMessage || 'Accès sécurisé par badge',
+    badgeAccesMessage: clubInfo.badgeAccesMessage || 'Accès par clé électronique (personnelle ou boîte à clé)',
     ouvertureCourtsMessage: clubInfo.ouvertureCourtsMessage || 'Courts ouverts 7j/7',
     badgeAccesVisible: clubInfo.badgeAccesVisible !== false,
     modalitesPaiement: clubInfo.modalitesPaiement || "Paiement échelonné possible par chèque et par CB via HelloAsso (directement sur Ten'Up avec le montant dans votre panier). Chèques vacances ANCV et Pass'Sport acceptés.",
@@ -110,7 +110,7 @@ export const EditClubInfoModal: React.FC<EditClubInfoModalProps> = ({
         horairesPermanence: clubInfo.horairesPermanence || 'Mercredi après-midi & Samedi matin',
         permanencePedagogiqueLibelle: clubInfo.permanencePedagogiqueLibelle || 'Permanences pédagogiques',
         permanencePedagogiqueVisible: clubInfo.permanencePedagogiqueVisible !== false,
-        badgeAccesMessage: clubInfo.badgeAccesMessage || 'Accès sécurisé par badge',
+        badgeAccesMessage: clubInfo.badgeAccesMessage || 'Accès par clé électronique (personnelle ou boîte à clé)',
         ouvertureCourtsMessage: clubInfo.ouvertureCourtsMessage || 'Courts ouverts 7j/7',
         badgeAccesVisible: clubInfo.badgeAccesVisible !== false,
         modalitesPaiement: clubInfo.modalitesPaiement || "Paiement échelonné possible par chèque et par CB via HelloAsso (directement sur Ten'Up avec le montant dans votre panier). Chèques vacances ANCV et Pass'Sport acceptés.",
@@ -1149,7 +1149,7 @@ export const EditClubInfoModal: React.FC<EditClubInfoModalProps> = ({
                   <div className="flex items-center gap-2">
                     <ShieldCheck className="w-4 h-4 text-emerald-400" />
                     <h4 className="font-bold text-white text-xs">
-                      Bandeau "Accès badge" & "Ouverture des courts" (bulle Infrastructures)
+                      Bandeau "Accès clé électronique" &amp; "Ouverture des courts" (bulle Infrastructures)
                     </h4>
                   </div>
                   <label className="flex items-center gap-2 cursor-pointer text-xs text-zinc-300 select-none">
@@ -1164,7 +1164,7 @@ export const EditClubInfoModal: React.FC<EditClubInfoModalProps> = ({
                 </div>
 
                 <p className="text-[11px] text-zinc-400">
-                  Modifiez les mentions personnalisées de sécurité d'accès et d'horaires d'ouverture ou masquez-les.
+                  Modifiez les mentions personnalisées d'accès aux terrains et d'horaires d'ouverture ou masquez-les.
                 </p>
 
                 {formData.badgeAccesVisible && (
@@ -1175,7 +1175,7 @@ export const EditClubInfoModal: React.FC<EditClubInfoModalProps> = ({
                         type="text"
                         value={formData.badgeAccesMessage || ''}
                         onChange={(e) => setFormData({ ...formData, badgeAccesMessage: e.target.value })}
-                        placeholder="Ex: Accès sécurisé par badge"
+                        placeholder="Ex: Accès par clé électronique (personnelle ou boîte à clé)"
                         className="w-full px-3 py-2 rounded-xl bg-[#171b23] border border-zinc-700 text-white text-xs focus:border-[#FF6D00] outline-none"
                       />
                     </div>

@@ -14,6 +14,7 @@ import {
   RefreshCw,
   UserCheck,
   Handshake,
+  Calendar,
 } from 'lucide-react';
 import { ActiveTab, UserRole } from '../types/tennis';
 
@@ -68,10 +69,10 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
     },
     {
       id: 'rencontres',
-      label: 'Rencontres',
-      subtitle: 'Calendrier, compositions & sondages',
+      label: 'Calendrier',
+      subtitle: 'Rencontres, animations, évènements & cours',
       visible: true,
-      icon: <Trophy className="w-5 h-5 text-orange-400" />,
+      icon: <Calendar className="w-5 h-5 text-orange-400" />,
     },
     {
       id: 'licencies',
@@ -146,8 +147,8 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
               activeTab === 'rencontres' ? 'text-[#FF6D00]' : 'text-zinc-400 hover:text-zinc-200'
             }`}
           >
-            <Trophy className="w-5 h-5" />
-            <span className="text-[11px] font-bold leading-none whitespace-nowrap">Matchs</span>
+            <Calendar className="w-5 h-5" />
+            <span className="text-[11px] font-bold leading-none whitespace-nowrap">Calendrier</span>
           </button>
 
           <button

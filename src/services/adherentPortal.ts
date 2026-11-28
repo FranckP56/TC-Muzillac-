@@ -2,7 +2,23 @@ import { APPS_SCRIPT_WEB_APP_URL } from './googleSheets';
 import { AdherentSession } from '../types/tennis';
 
 const ADHERENT_SESSION_STORAGE_KEY = 'tcm_adherent_session_v1';
-const SESSION_DURATION_MS = 30 * 24 * 60 * 60 * 1000; // 30 jours
+
+/**
+ * Calcule la fin de la saison sportive fédérale (31 août à 23h59m59s) :
+ * - Du 1er septembre au 31 décembre de l'année N : expire le 31 août (N + 1)
+ * - Du 1er janvier au 31 août de l'année N : expire le 31 août N
+ */
+export function getSeasonExpirationTimestamp(nowMs: number = Date.now()): number {
+  const d = new Date(nowMs);
+  const targetYear = d.getMonth() >= 8 ? d.getFullYear() + 1 : d.getFullYear();
+  return new Date(targetYear, 7, 31, 23, 59, 59, 999).getTime();
+}
+
+export function getSeasonExpirationLabel(nowMs: number = Date.now()): string {
+  const d = new Date(nowMs);
+  const targetYear = d.getMonth() >= 8 ? d.getFullYear() + 1 : d.getFullYear();
+  return `31 août ${targetYear}`;
+}
 
 export function saveStoredAdherentSession(session: AdherentSession): void {
   try {
@@ -251,10 +267,11 @@ export async function verifyAdherentOtp(
   }
 
   const verifiedAt = Date.now();
+  const seasonEnd = getSeasonExpirationTimestamp(verifiedAt);
   const expiresAt =
-    typeof res.data.expiresAt === 'number' && res.data.expiresAt > verifiedAt
+    typeof res.data.expiresAt === 'number' && res.data.expiresAt >= seasonEnd - 86400000
       ? res.data.expiresAt
-      : verifiedAt + SESSION_DURATION_MS;
+      : seasonEnd;
 
   return {
     success: true,

@@ -28,6 +28,7 @@ interface TutosInfosTabProps {
   clubInfo: ClubInfo;
   onNavigateToRencontres: () => void;
   onNavigateToInfos: () => void;
+  onNavigateToMonEspace?: () => void;
 }
 
 interface TutoStep {
@@ -61,6 +62,7 @@ export const TutosInfosTab: React.FC<TutosInfosTabProps> = ({
   clubInfo,
   onNavigateToRencontres,
   onNavigateToInfos,
+  onNavigateToMonEspace,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [activeGuideFilter, setActiveGuideFilter] = useState<'all' | TutoGuide['id']>('all');
@@ -150,10 +152,13 @@ export const TutosInfosTab: React.FC<TutosInfosTabProps> = ({
           },
           {
             num: '04',
-            titre: "Accéder aux terrains avec votre badge",
-            detail: clubInfo.badgeAccesMessage
-              ? `${clubInfo.badgeAccesMessage}${clubInfo.ouvertureCourtsMessage ? ` (${clubInfo.ouvertureCourtsMessage})` : ''}. Présentez votre badge personnel devant le lecteur à l'entrée.`
-              : "Présentez votre badge d'accès personnel devant le lecteur de porte à l'entrée du complexe.",
+            titre: "Accéder aux terrains avec la clé électronique",
+            detail:
+              clubInfo.badgeAccesMessage &&
+              clubInfo.badgeAccesMessage.trim().toLowerCase() !== 'accès sécurisé par badge'
+                ? `${clubInfo.badgeAccesMessage}${clubInfo.ouvertureCourtsMessage ? ` (${clubInfo.ouvertureCourtsMessage})` : ''}. Utilisez votre clé électronique personnelle ou celle disponible dans la boîte à clé à l'entrée.`
+                : `L'accès aux courts s'effectue actuellement avec une clé électronique (votre clé personnelle ou une clé disponible dans la boîte à clé sécurisée à l'entrée)${clubInfo.ouvertureCourtsMessage ? ` — ${clubInfo.ouvertureCourtsMessage}` : ''}.`,
+            conseil: "Si vous utilisez une clé de la boîte à clé, pensez à bien la replacer et à refermer le boîtier après votre partie.",
           },
         ],
         ctaLabel: "Réserver sur Ten'Up",
@@ -192,12 +197,14 @@ export const TutosInfosTab: React.FC<TutosInfosTabProps> = ({
           },
           {
             num: '04',
-            titre: "Obtenir une attestation de paiement (CSE / Employeur)",
-            detail: "Une fois votre cotisation à jour, demandez votre attestation nominative auprès d'un membre du bureau ou de votre enseignant.",
+            titre: "Télécharger votre attestation de paiement (CSE / Employeur)",
+            detail: "Une fois connecté à votre « Espace Adhérent », vous pouvez télécharger directement votre attestation de paiement au format PDF dès que votre cotisation est réglée (ou la demander au bureau / à votre enseignant).",
           },
         ],
         ctaLabel: clubInfo.helloAssoUrl ? "Accéder à HelloAsso" : undefined,
         ctaHref: clubInfo.helloAssoUrl || undefined,
+        secondaryCtaLabel: onNavigateToMonEspace ? "Ouvrir Mon Espace" : undefined,
+        onSecondaryCtaClick: onNavigateToMonEspace,
       },
       {
         id: 'competitions',
@@ -237,7 +244,7 @@ export const TutosInfosTab: React.FC<TutosInfosTabProps> = ({
         onCtaClick: onNavigateToRencontres,
       },
     ];
-  }, [clubInfo, onNavigateToInfos, onNavigateToRencontres]);
+  }, [clubInfo, onNavigateToInfos, onNavigateToRencontres, onNavigateToMonEspace]);
 
   const filteredGuides = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -491,7 +498,11 @@ export const TutosInfosTab: React.FC<TutosInfosTabProps> = ({
                 {clubInfo.badgeAccesMessage && (
                   <div className="flex items-center gap-2 text-emerald-300 font-semibold">
                     <KeyRound className="w-4 h-4 shrink-0" />
-                    <span>{clubInfo.badgeAccesMessage}</span>
+                    <span>
+                      {clubInfo.badgeAccesMessage.trim().toLowerCase() === 'accès sécurisé par badge'
+                        ? 'Accès par clé électronique (personnelle ou boîte à clé)'
+                        : clubInfo.badgeAccesMessage}
+                    </span>
                   </div>
                 )}
                 {clubInfo.ouvertureCourtsMessage && (

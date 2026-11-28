@@ -82,7 +82,7 @@ export const INITIAL_CLUB_INFO: ClubInfo = {
   horairesPermanence: 'Mercredi après-midi & Samedi matin',
   permanencePedagogiqueLibelle: 'Permanences pédagogiques',
   permanencePedagogiqueVisible: true,
-  badgeAccesMessage: 'Accès sécurisé par badge',
+  badgeAccesMessage: 'Accès par clé électronique (personnelle ou boîte à clé)',
   ouvertureCourtsMessage: 'Courts ouverts 7j/7',
   badgeAccesVisible: true,
   modalitesPaiement: "Paiement échelonné possible par chèque et par CB via HelloAsso. Chèques vacances ANCV et Pass'Sport acceptés.",

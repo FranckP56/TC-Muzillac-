@@ -348,3 +348,57 @@ export interface PartenaireLogo {
   actif: boolean;
 }
 
+export type ClubEventType =
+  | 'Animation'
+  | 'Tournoi'
+  | 'Stage'
+  | 'Soirée / Convivialité'
+  | 'Réunion / AG'
+  | 'Autre';
+
+export interface ClubEvent {
+  id: string;
+  titre: string;
+  type: ClubEventType | string;
+  dateDebut: string; // JJ/MM/AAAA
+  dateFin?: string; // JJ/MM/AAAA (optionnel multi-jours)
+  heureDebut?: string; // HH:MM
+  heureFin?: string; // HH:MM
+  lieu?: string;
+  description: string;
+  photoUrl?: string;
+  afficheUrl?: string;
+  lienInscription?: string;
+  tarifInfo?: string;
+  remplaceCours?: boolean; // Organisée en lieu et place des cours habituels
+  groupesConcernes?: string[]; // Groupes concernés / regroupés (vide = tous les groupes du jour)
+  activiteSpeciale?: string; // Ex : Tournoi, Pickleball, Regroupement multi-groupes
+  actif?: boolean;
+}
+
+export type JourSemaineCours =
+  | 'Lundi'
+  | 'Mardi'
+  | 'Mercredi'
+  | 'Jeudi'
+  | 'Vendredi'
+  | 'Samedi'
+  | 'Dimanche';
+
+export type DatesCalendrierMap = Partial<Record<JourSemaineCours, string[]>>;
+
+export interface CourseGroupSchedule {
+  id: string;
+  groupeNom: string;
+  jour: JourSemaineCours;
+  heureDebut: string; // HH:MM
+  heureFin: string; // HH:MM
+  lieu?: string;
+  enseignants: string[]; // 1 ou plusieurs enseignants (2 groupes co-animés par les 2 professeurs)
+  horsVacancesScolaires?: boolean; // true = hors vacances scolaires Zone B
+  dateDebutSaison?: string; // JJ/MM/AAAA (optionnel)
+  dateFinSaison?: string; // JJ/MM/AAAA (optionnel)
+  description?: string;
+  actif?: boolean;
+}
+

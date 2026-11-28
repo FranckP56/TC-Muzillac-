@@ -18,6 +18,9 @@ const SHEET_TARIFS = 'Cotisations_Tarifs';
 const SHEET_CLUB_INFO = 'Club_Info';
 const SHEET_TROC = 'Troc_Annonces';
 const SHEET_GOSPORT = 'Partenaire_GOSport';
+const SHEET_EVENEMENTS = 'Evenements_Club';
+const SHEET_COURS_GROUPES = 'Cours_Groupes';
+const SHEET_DATES_CALENDRIER = 'DatesCalendrier';
 
 /**
  * Normalisation des numéros de téléphone au format officiel français (10 chiffres, 0 initial)
@@ -65,6 +68,14 @@ function doPost(e) {
       result = saveGoSportOffre(payload);
     } else if (action === 'deleteGoSportOffre') {
       result = deleteGoSportOffre(payload);
+    } else if (action === 'saveEvenement') {
+      result = saveEvenement(payload);
+    } else if (action === 'deleteEvenement') {
+      result = deleteEvenement(payload);
+    } else if (action === 'saveCoursGroupe') {
+      result = saveCoursGroupe(payload);
+    } else if (action === 'deleteCoursGroupe') {
+      result = deleteCoursGroupe(payload);
     } else if (action === 'requestAdherentOtp') {
       result = requestAdherentOtp(payload);
     } else if (action === 'verifyAdherentOtp') {
@@ -106,6 +117,12 @@ function doGet(e) {
         result = { success: true, data: getTrocAnnonces() };
       } else if (action === 'getGoSport' || action === 'gosport') {
         result = { success: true, data: getGoSportOffres() };
+      } else if (action === 'getEvenements' || action === 'evenements') {
+        result = { success: true, data: getEvenementsClub() };
+      } else if (action === 'getCoursGroupes' || action === 'coursGroupes') {
+        result = { success: true, data: getCoursGroupes() };
+      } else if (action === 'getDatesCalendrier' || action === 'datesCalendrier') {
+        result = { success: true, data: getDatesCalendrier() };
       } else if (action === 'getAll' || action === 'all') {
         result = { 
           success: true, 
@@ -117,7 +134,10 @@ function doGet(e) {
           installations: getInstallationsData(),
           tarifs: getTarifsData(),
           troc: getTrocAnnonces(),
-          gosport: getGoSportOffres()
+          gosport: getGoSportOffres(),
+          evenements: getEvenementsClub(),
+          coursGroupes: getCoursGroupes(),
+          datesCalendrier: getDatesCalendrier()
         };
       } else {
         result = { success: false, error: "Action inconnue : " + action };
@@ -165,7 +185,7 @@ function getClubInfo() {
     horairesPermanence: "Mercredi après-midi & Samedi matin",
     permanencePedagogiqueLibelle: "Permanences pédagogiques",
     permanencePedagogiqueVisible: true,
-    badgeAccesMessage: "Accès sécurisé par badge",
+    badgeAccesMessage: "Accès par clé électronique (personnelle ou boîte à clé)",
     ouvertureCourtsMessage: "Courts ouverts 7j/7",
     badgeAccesVisible: true,
     modalitesPaiement: "Paiement échelonné possible par chèque et par CB via HelloAsso. Chèques vacances ANCV et Pass'Sport acceptés.",
@@ -262,7 +282,7 @@ function saveClubInfo(payload) {
     ["Horaires Permanence", info.horairesPermanence || ""],
     ["Libellé Permanences Pédagogiques", info.permanencePedagogiqueLibelle || "Permanences pédagogiques"],
     ["Afficher Permanences Pédagogiques", info.permanencePedagogiqueVisible !== false ? "OUI" : "NON"],
-    ["Message Accès Badge", info.badgeAccesMessage || "Accès sécurisé par badge"],
+    ["Message Accès Badge", info.badgeAccesMessage || "Accès par clé électronique (personnelle ou boîte à clé)"],
     ["Message Ouverture Courts", info.ouvertureCourtsMessage || "Courts ouverts 7j/7"],
     ["Afficher Accès Badge", info.badgeAccesVisible !== false ? "OUI" : "NON"],
     ["Modalités Paiement", info.modalitesPaiement || ""],
@@ -1410,9 +1430,10 @@ function verifyAdherentOtp(payload) {
     familyLicences.unshift(canonicalLic);
   }
 
-  const PORTAL_SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
   const now = Date.now();
-  const expiresAt = now + PORTAL_SESSION_TTL_MS;
+  const dNow = new Date(now);
+  const seasonEndYear = dNow.getMonth() >= 8 ? dNow.getFullYear() + 1 : dNow.getFullYear();
+  const expiresAt = new Date(seasonEndYear, 7, 31, 23, 59, 59, 999).getTime();
   const sessionToken = Utilities.getUuid() + '-' + Utilities.getUuid().slice(0, 8);
   const sessionData = {
     verifiedLicence: canonicalLic,
@@ -1568,4 +1589,218 @@ function updateMinorParent(payload) {
   return { success: false, error: "Adhérent introuvable." };
 }
 
+/**
+ * =========================================================================
+ * MODULE ÉVÈNEMENTS & ANIMATIONS CLUB (Onglet 'Evenements_Club')
+ * =========================================================================
+ */
 
+function ensureEvenementsSheet() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sheet = ss.getSheetByName(SHEET_EVENEMENTS);
+  const fullHeaders = [
+    "ID",
+    "Titre",
+    "Type",
+    "Date_Debut",
+    "Date_Fin",
+    "Heure_Debut",
+    "Heure_Fin",
+    "Lieu",
+    "Description",
+    "Photo_URL",
+    "Affiche_URL",
+    "Lien_Inscription",
+    "Tarif_Info",
+    "Actif",
+    "Remplace_Cours",
+    "Groupes_Concernes",
+    "Activite_Speciale"
+  ];
+  if (!sheet) {
+    sheet = ss.insertSheet(SHEET_EVENEMENTS);
+    sheet.setTabColor('#10B981');
+    sheet.appendRow(fullHeaders);
+    sheet.setFrozenRows(1);
+  } else if (sheet.getLastColumn() < fullHeaders.length) {
+    const curCols = Math.max(1, sheet.getLastColumn());
+    const headerRow = sheet.getRange(1, 1, 1, curCols).getValues()[0];
+    for (let c = headerRow.length; c < fullHeaders.length; c++) {
+      sheet.getRange(1, c + 1).setValue(fullHeaders[c]);
+    }
+  }
+  return sheet;
+}
+
+function getEvenementsClub() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sheet = ss.getSheetByName(SHEET_EVENEMENTS);
+  if (!sheet) return [];
+  return sheet.getDataRange().getValues();
+}
+
+function saveEvenement(payload) {
+  const sheet = ensureEvenementsSheet();
+  const ev = payload.evenement || payload || {};
+  const titreTrim = String(ev.titre || '').trim();
+  if (!titreTrim) {
+    return { success: false, error: "Le titre de l'évènement est obligatoire." };
+  }
+  const id = String(ev.id || ('evt-' + Date.now())).trim();
+  const rows = sheet.getDataRange().getValues();
+  let matchRowIdx = -1;
+  for (let i = 1; i < rows.length; i++) {
+    if (String(rows[i][0] || '').trim() === id) {
+      matchRowIdx = i;
+      break;
+    }
+  }
+  const groupesStr = Array.isArray(ev.groupesConcernes)
+    ? ev.groupesConcernes.join(', ')
+    : String(ev.groupesConcernes || '').trim();
+
+  const rowArr = [
+    safeCellValue(id),
+    safeCellValue(titreTrim),
+    safeCellValue(String(ev.type || 'Animation').trim()),
+    safeCellValue(String(ev.dateDebut || '').trim()),
+    safeCellValue(String(ev.dateFin || '').trim()),
+    safeCellValue(String(ev.heureDebut || '').trim()),
+    safeCellValue(String(ev.heureFin || '').trim()),
+    safeCellValue(String(ev.lieu || '').trim()),
+    safeCellValue(String(ev.description || '').trim()),
+    safeCellValue(String(ev.photoUrl || '').trim()),
+    safeCellValue(String(ev.afficheUrl || '').trim()),
+    safeCellValue(String(ev.lienInscription || '').trim()),
+    safeCellValue(String(ev.tarifInfo || '').trim()),
+    (ev.actif === false || String(ev.actif || '').toUpperCase() === 'NON') ? 'NON' : 'OUI',
+    (ev.remplaceCours === true || String(ev.remplaceCours || '').toUpperCase() === 'OUI') ? 'OUI' : 'NON',
+    safeCellValue(groupesStr),
+    safeCellValue(String(ev.activiteSpeciale || '').trim())
+  ];
+  if (matchRowIdx >= 1) {
+    sheet.getRange(matchRowIdx + 1, 1, 1, rowArr.length).setValues([rowArr]);
+    return { success: true, id: id, updated: true };
+  }
+  sheet.appendRow(rowArr);
+  return { success: true, id: id, created: true };
+}
+
+function deleteEvenement(payload) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sheet = ss.getSheetByName(SHEET_EVENEMENTS);
+  if (!sheet) return { success: false, error: "Onglet Evenements_Club introuvable." };
+  const id = String(payload.id || '').trim();
+  if (!id) return { success: false, error: "Identifiant d'évènement manquant." };
+  const rows = sheet.getDataRange().getValues();
+  for (let i = 1; i < rows.length; i++) {
+    if (String(rows[i][0] || '').trim() === id) {
+      sheet.deleteRow(i + 1);
+      return { success: true, id: id };
+    }
+  }
+  return { success: false, error: "Évènement introuvable." };
+}
+
+/**
+ * =========================================================================
+ * MODULE PLANNING ANNUEL DES COURS & GROUPES (Onglet 'Cours_Groupes')
+ * =========================================================================
+ */
+
+function ensureCoursGroupesSheet() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sheet = ss.getSheetByName(SHEET_COURS_GROUPES);
+  if (!sheet) {
+    sheet = ss.insertSheet(SHEET_COURS_GROUPES);
+    sheet.setTabColor('#8B5CF6');
+    sheet.appendRow([
+      "ID",
+      "Groupe",
+      "Jour",
+      "Heure_Debut",
+      "Heure_Fin",
+      "Lieu",
+      "Enseignants",
+      "Hors_Vacances",
+      "Date_Debut_Saison",
+      "Date_Fin_Saison",
+      "Description",
+      "Actif"
+    ]);
+    sheet.setFrozenRows(1);
+  }
+  return sheet;
+}
+
+function getCoursGroupes() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sheet = ss.getSheetByName(SHEET_COURS_GROUPES);
+  if (!sheet) return [];
+  return sheet.getDataRange().getValues();
+}
+
+function getDatesCalendrier() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sheet = ss.getSheetByName(SHEET_DATES_CALENDRIER);
+  if (!sheet) return [];
+  return sheet.getDataRange().getValues();
+}
+
+function saveCoursGroupe(payload) {
+  const sheet = ensureCoursGroupesSheet();
+  const cg = payload.coursGroupe || payload || {};
+  const groupeTrim = String(cg.groupeNom || cg.groupe || '').trim();
+  if (!groupeTrim) {
+    return { success: false, error: "Le nom du groupe est obligatoire." };
+  }
+  const id = String(cg.id || ('cours-' + Date.now())).trim();
+  const rows = sheet.getDataRange().getValues();
+  let matchRowIdx = -1;
+  for (let i = 1; i < rows.length; i++) {
+    if (String(rows[i][0] || '').trim() === id) {
+      matchRowIdx = i;
+      break;
+    }
+  }
+  const enseignantsStr = Array.isArray(cg.enseignants)
+    ? cg.enseignants.join(', ')
+    : String(cg.enseignants || '').trim();
+
+  const rowArr = [
+    safeCellValue(id),
+    safeCellValue(groupeTrim),
+    safeCellValue(String(cg.jour || 'Mercredi').trim()),
+    safeCellValue(String(cg.heureDebut || '').trim()),
+    safeCellValue(String(cg.heureFin || '').trim()),
+    safeCellValue(String(cg.lieu || '').trim()),
+    safeCellValue(enseignantsStr),
+    (cg.horsVacancesScolaires === false || String(cg.horsVacancesScolaires || '').toUpperCase() === 'NON') ? 'NON' : 'OUI',
+    safeCellValue(String(cg.dateDebutSaison || '').trim()),
+    safeCellValue(String(cg.dateFinSaison || '').trim()),
+    safeCellValue(String(cg.description || '').trim()),
+    (cg.actif === false || String(cg.actif || '').toUpperCase() === 'NON') ? 'NON' : 'OUI'
+  ];
+  if (matchRowIdx >= 1) {
+    sheet.getRange(matchRowIdx + 1, 1, 1, rowArr.length).setValues([rowArr]);
+    return { success: true, id: id, updated: true };
+  }
+  sheet.appendRow(rowArr);
+  return { success: true, id: id, created: true };
+}
+
+function deleteCoursGroupe(payload) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sheet = ss.getSheetByName(SHEET_COURS_GROUPES);
+  if (!sheet) return { success: false, error: "Onglet Cours_Groupes introuvable." };
+  const id = String(payload.id || '').trim();
+  if (!id) return { success: false, error: "Identifiant de groupe manquant." };
+  const rows = sheet.getDataRange().getValues();
+  for (let i = 1; i < rows.length; i++) {
+    if (String(rows[i][0] || '').trim() === id) {
+      sheet.deleteRow(i + 1);
+      return { success: true, id: id };
+    }
+  }
+  return { success: false, error: "Groupe de cours introuvable." };
+}

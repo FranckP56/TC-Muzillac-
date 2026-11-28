@@ -233,7 +233,7 @@ export const Header: React.FC<HeaderProps> = ({
           {/* Côté Droit : Actualisation GSheet + Réglage Saison Admin + Sélecteur de rôle */}
           <div className="flex items-center space-x-2 shrink-0">
             <a
-              href="https://wa.me/33664491763?text=Bonjour,%20j'ai%20une%20question%20concernant%20le%20développement%20de%20l'application%20Muzillac%20Tennis%20Club%20:%20"
+              href="https://chat.whatsapp.com/Cgl3sYNxPDi1R7hdrDNjOV?s=cl&p=a&iam=2"
               target="_blank"
               rel="noopener noreferrer"
               className="min-h-[40px] flex items-center space-x-1.5 px-3 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-300 hover:text-white text-xs font-bold transition shadow-sm cursor-pointer whitespace-nowrap"
@@ -338,17 +338,20 @@ export const Header: React.FC<HeaderProps> = ({
               <span className="text-[11px] leading-tight tracking-tight truncate">Infos Club</span>
             </button>
 
-            {/* 2. Rencontres (Tous) */}
+            {/* 2. Calendrier (Tous) */}
             <button
               onClick={() => setActiveTab('rencontres')}
+              title="Calendrier du club (rencontres, animations, évènements et cours)"
               className={`flex flex-col items-center justify-center py-1.5 px-1.5 rounded-xl font-bold transition-all duration-200 cursor-pointer ${
                 activeTab === 'rencontres'
                   ? 'bg-gradient-to-r from-[#BF360C] to-[#E65100] text-white shadow-md shadow-orange-950/50'
                   : 'text-zinc-400 hover:text-zinc-200 hover:bg-white/5'
               }`}
             >
-              <Trophy className="w-4 h-4 shrink-0 mb-0.5" />
-              <span className="text-[11px] leading-tight tracking-tight truncate">Rencontres</span>
+              <Calendar className="w-4 h-4 shrink-0 mb-0.5" />
+              <span className="text-[11px] leading-tight tracking-tight truncate">
+                Calendrier
+              </span>
             </button>
 
             {/* 3. Licenciés (Club Muzillac) - Masqué pour les adhérents */}

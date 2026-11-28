@@ -27,6 +27,7 @@ import {
 } from 'lucide-react';
 import { Adherent, AdherentSession, ClubInfo, Rencontre } from '../types/tennis';
 import {
+  getSeasonExpirationLabel,
   licencesMatch,
   logoutAdherentSessionRemote,
   normalizeEmailKey,
@@ -615,7 +616,7 @@ export const MonEspaceTab: React.FC<MonEspaceTabProps> = ({
                     className="w-4 h-4 accent-[#FF6D00] rounded cursor-pointer shrink-0"
                   />
                   <span className="text-xs text-zinc-300 leading-snug">
-                    Rester connecté sur cet appareil <span className="text-zinc-500">(30 jours)</span>
+                    Rester connecté sur cet appareil <span className="text-zinc-500">(toute la saison, jusqu'au {getSeasonExpirationLabel()})</span>
                   </span>
                 </label>
 
@@ -712,7 +713,7 @@ export const MonEspaceTab: React.FC<MonEspaceTabProps> = ({
                     className="w-4 h-4 accent-[#FF6D00] rounded cursor-pointer shrink-0"
                   />
                   <span className="text-xs text-zinc-300 leading-snug">
-                    Rester connecté sur cet appareil <span className="text-zinc-500">(30 jours)</span>
+                    Rester connecté sur cet appareil <span className="text-zinc-500">(toute la saison, jusqu'au {getSeasonExpirationLabel()})</span>
                   </span>
                 </label>
 

@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { 
   MapPin, 
   Phone, 
+  MessageSquare,
   Mail, 
   Layers, 
   CheckCircle, 
@@ -165,26 +166,57 @@ export const InfosClubTab: React.FC<InfosClubTabProps> = ({
                 {ens.description && (
                   <p className="text-[11px] text-zinc-400">{ens.description}</p>
                 )}
-                <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2 pt-1 text-xs text-zinc-400">
-                  {ens.telephone && (
-                    <a
-                      href={`tel:${ens.telephone.replace(/\s+/g, '')}`}
-                      className="inline-flex items-center gap-1.5 hover:text-white transition whitespace-nowrap shrink-0"
-                    >
-                      <Phone className="w-3.5 h-3.5 text-[#FF6D00] shrink-0" />
-                      <span className="tabular-nums">{ens.telephone}</span>
-                    </a>
-                  )}
-                  {ens.email && (
-                    <a
-                      href={`mailto:${ens.email}`}
-                      className="inline-flex items-center gap-1.5 hover:text-white transition whitespace-nowrap overflow-x-auto no-scrollbar max-w-full min-w-0"
-                    >
-                      <Mail className="w-3.5 h-3.5 text-[#FF6D00] shrink-0" />
-                      <span>{ens.email}</span>
-                    </a>
-                  )}
-                </div>
+                {(ens.telephone || ens.email) && (
+                  <div className="space-y-2 pt-1 text-xs text-zinc-400">
+                    <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2">
+                      {ens.telephone && (
+                        <span className="inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 tabular-nums">
+                          <Phone className="w-3.5 h-3.5 text-[#FF6D00] shrink-0" />
+                          <span>{ens.telephone}</span>
+                        </span>
+                      )}
+                      {ens.email && (
+                        <span className="inline-flex items-center gap-1.5 whitespace-nowrap overflow-x-auto no-scrollbar max-w-full min-w-0">
+                          <Mail className="w-3.5 h-3.5 text-[#FF6D00] shrink-0" />
+                          <span>{ens.email}</span>
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="pt-2 border-t border-zinc-800/80 flex items-center gap-2">
+                      {ens.telephone && (
+                        <>
+                          <a
+                            href={`tel:${ens.telephone.replace(/\s+/g, '')}`}
+                            className="flex-1 min-h-[36px] flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-xl bg-[#161a22] hover:bg-emerald-500/20 text-zinc-300 hover:text-emerald-400 border border-[#262c38] hover:border-emerald-500/40 text-xs font-bold transition-all whitespace-nowrap"
+                            title={`Appeler ${ens.nomPrenom} (${ens.telephone})`}
+                          >
+                            <Phone className="w-3.5 h-3.5 shrink-0" />
+                            <span>Appel</span>
+                          </a>
+                          <a
+                            href={`sms:${ens.telephone.replace(/\s+/g, '')}`}
+                            className="flex-1 min-h-[36px] flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-xl bg-[#161a22] hover:bg-sky-500/20 text-zinc-300 hover:text-sky-400 border border-[#262c38] hover:border-sky-500/40 text-xs font-bold transition-all whitespace-nowrap"
+                            title={`Envoyer un SMS à ${ens.nomPrenom} (${ens.telephone})`}
+                          >
+                            <MessageSquare className="w-3.5 h-3.5 shrink-0" />
+                            <span>SMS</span>
+                          </a>
+                        </>
+                      )}
+                      {ens.email && (
+                        <a
+                          href={`mailto:${ens.email}?subject=${encodeURIComponent('Tennis Club Muzillac (TCM)')}`}
+                          className="flex-1 min-h-[36px] flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-xl bg-[#161a22] hover:bg-orange-500/20 text-zinc-300 hover:text-orange-400 border border-[#262c38] hover:border-orange-500/40 text-xs font-bold transition-all whitespace-nowrap"
+                          title={`Envoyer un mail à ${ens.nomPrenom} (${ens.email})`}
+                        >
+                          <Mail className="w-3.5 h-3.5 shrink-0" />
+                          <span>Mail</span>
+                        </a>
+                      )}
+                    </div>
+                  </div>
+                )}
               </div>
             )))}
           </div>
@@ -414,7 +446,12 @@ export const InfosClubTab: React.FC<InfosClubTabProps> = ({
 
           {clubInfo.badgeAccesVisible !== false && (clubInfo.badgeAccesMessage || clubInfo.ouvertureCourtsMessage) && (
             <div className="pt-3 border-t border-[#232934] flex items-center justify-between text-xs text-zinc-400">
-              <span>{clubInfo.badgeAccesMessage || 'Accès sécurisé par badge'}</span>
+              <span>
+                {!clubInfo.badgeAccesMessage ||
+                clubInfo.badgeAccesMessage.trim().toLowerCase() === 'accès sécurisé par badge'
+                  ? 'Accès par clé électronique (personnelle ou boîte à clé)'
+                  : clubInfo.badgeAccesMessage}
+              </span>
               <span className="text-emerald-400 font-bold flex items-center gap-1">
                 <CheckCircle className="w-3.5 h-3.5" />
                 {clubInfo.ouvertureCourtsMessage || 'Courts ouverts 7j/7'}

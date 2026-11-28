@@ -46,9 +46,18 @@ import {
   saveLocalComposition,
   clearLocalCompositions,
   invalidateAppsScriptCache,
-  fetchPartenairesLive
+  fetchPartenairesLive,
+  fetchClubEventsLive,
+  saveClubEventToSheet,
+  deleteClubEventInSheet,
+  fetchCourseGroupsLive,
+  saveCourseGroupToSheet,
+  deleteCourseGroupInSheet,
+  loadLocalCourseGroupsFallback,
+  saveLocalCourseGroupsFallback,
+  fetchDatesCalendrierFallback
 } from './services/googleSheets';
-import { Adherent, AdherentSession, Rencontre, ClubInfo, ClubTarif, MatchComposition, UserRole, JoueurDisponibilite, ActiveTab, PartenaireLogo } from './types/tennis';
+import { Adherent, AdherentSession, Rencontre, ClubInfo, ClubTarif, MatchComposition, UserRole, JoueurDisponibilite, ActiveTab, PartenaireLogo, ClubEvent, CourseGroupSchedule, DatesCalendrierMap } from './types/tennis';
 import {
   clearStoredAdherentSession,
   loadStoredAdherentSession,
@@ -201,6 +210,21 @@ export default function App() {
     }
     return [];
   });
+  const [clubEvents, setClubEvents] = useState<ClubEvent[]>(() => {
+    if (initialCached?.evenements && initialCached.evenements.length > 0) {
+      return initialCached.evenements;
+    }
+    return [];
+  });
+  const [courseGroups, setCourseGroups] = useState<CourseGroupSchedule[]>(() => {
+    if (initialCached?.coursGroupes && initialCached.coursGroupes.length > 0) {
+      return initialCached.coursGroupes;
+    }
+    return loadLocalCourseGroupsFallback();
+  });
+  const [datesCalendrier, setDatesCalendrier] = useState<DatesCalendrierMap | undefined>(
+    () => initialCached?.datesCalendrier
+  );
   const [clubInfo, setClubInfo] = useState<ClubInfo>(() => {
     const base = { ...INITIAL_CLUB_INFO };
     if (initialCached?.bureau) {
@@ -350,6 +374,45 @@ export default function App() {
         // 2. Mise à jour des Rencontres réelles fusionnées avec les compositions
         if (data.rencontres && data.rencontres.length > 0) {
           setRencontres(data.rencontres);
+        }
+
+        // 2b. Mise à jour des Évènements & Animations du Club
+        if (Array.isArray(data.evenements)) {
+          setClubEvents(data.evenements);
+        } else {
+          void fetchClubEventsLive(activeUrl, selectedSpreadsheetId, token)
+            .then((evRes) => {
+              if (evRes.success) setClubEvents(evRes.events);
+            })
+            .catch(() => {});
+        }
+
+        // 2c. Mise à jour des Groupes de Cours Annuels
+        if (Array.isArray(data.coursGroupes) && data.coursGroupes.length > 0) {
+          setCourseGroups(data.coursGroupes);
+          saveLocalCourseGroupsFallback(data.coursGroupes);
+        } else {
+          void fetchCourseGroupsLive(activeUrl, selectedSpreadsheetId, token)
+            .then((cgRes) => {
+              if (cgRes.success && cgRes.courses.length > 0) {
+                setCourseGroups(cgRes.courses);
+                saveLocalCourseGroupsFallback(cgRes.courses);
+              }
+            })
+            .catch(() => {});
+        }
+
+        // 2d. Mise à jour des DatesCalendrier
+        if (data.datesCalendrier && Object.keys(data.datesCalendrier).length > 0) {
+          setDatesCalendrier(data.datesCalendrier);
+        } else {
+          void fetchDatesCalendrierFallback(selectedSpreadsheetId, token)
+            .then((dc) => {
+              if (dc && Object.keys(dc).length > 0) {
+                setDatesCalendrier(dc);
+              }
+            })
+            .catch(() => {});
         }
 
         // 3. Mise à jour des Infos Club réelles (Bureau, Enseignants, Installations, Tarifs, Club_Info)
@@ -510,6 +573,27 @@ export default function App() {
         setRencontres(data.rencontres);
       } else {
         setRencontres([]);
+      }
+
+      if (Array.isArray(data.evenements)) {
+        setClubEvents(data.evenements);
+      }
+
+      if (Array.isArray(data.coursGroupes) && data.coursGroupes.length > 0) {
+        setCourseGroups(data.coursGroupes);
+        saveLocalCourseGroupsFallback(data.coursGroupes);
+      }
+
+      if (data.datesCalendrier && Object.keys(data.datesCalendrier).length > 0) {
+        setDatesCalendrier(data.datesCalendrier);
+      } else {
+        void fetchDatesCalendrierFallback(selectedSpreadsheetId, token)
+          .then((dc) => {
+            if (dc && Object.keys(dc).length > 0) {
+              setDatesCalendrier(dc);
+            }
+          })
+          .catch(() => {});
       }
 
       if (data.clubInfo || data.bureau || data.installations || data.tarifs) {
@@ -837,11 +921,76 @@ export default function App() {
           </div>
         )}
         
-        {/* Onglet 'Rencontres' */}
+        {/* Onglet 'Calendrier' */}
         {activeTab === 'rencontres' && (
           <RencontresTab
             rencontres={rencontres}
             adherents={adherents}
+            events={clubEvents}
+            courses={courseGroups}
+            datesCalendrier={datesCalendrier}
+            enseignants={clubInfo.enseignants}
+            onSaveEvent={async (ev) => {
+              const activeUrl = gasUrl || TCM_APPS_SCRIPT_URL;
+              const res = await saveClubEventToSheet(ev, activeUrl);
+              if (res.success) {
+                const savedItem: ClubEvent = {
+                  ...ev,
+                  id: res.id || ev.id || `evt-${Date.now()}`,
+                };
+                setClubEvents((prev) => {
+                  const exists = prev.some((item) => item.id === savedItem.id);
+                  return exists
+                    ? prev.map((item) => (item.id === savedItem.id ? savedItem : item))
+                    : [...prev, savedItem];
+                });
+                invalidateAppsScriptCache();
+              }
+              return res;
+            }}
+            onDeleteEvent={async (id) => {
+              const activeUrl = gasUrl || TCM_APPS_SCRIPT_URL;
+              const res = await deleteClubEventInSheet(id, activeUrl);
+              if (res.success) {
+                setClubEvents((prev) => prev.filter((item) => item.id !== id));
+                invalidateAppsScriptCache();
+              }
+              return res;
+            }}
+            onSaveCourseGroup={async (course) => {
+              const activeUrl = gasUrl || TCM_APPS_SCRIPT_URL;
+              const res = await saveCourseGroupToSheet(course, activeUrl);
+              if (res.success) {
+                const savedItem: CourseGroupSchedule = {
+                  ...course,
+                  id: res.id || course.id || `cours-${Date.now()}`,
+                };
+                setCourseGroups((prev) => {
+                  const exists = prev.some((item) => item.id === savedItem.id);
+                  const next = exists
+                    ? prev.map((item) => (item.id === savedItem.id ? savedItem : item))
+                    : [...prev, savedItem];
+                  saveLocalCourseGroupsFallback(next);
+                  return next;
+                });
+                invalidateAppsScriptCache();
+              }
+              return res;
+            }}
+            onDeleteCourseGroup={async (id) => {
+              const activeUrl = gasUrl || TCM_APPS_SCRIPT_URL;
+              const res = await deleteCourseGroupInSheet(id, activeUrl);
+              if (res.success) {
+                setCourseGroups((prev) => {
+                  const next = prev.filter((item) => item.id !== id);
+                  saveLocalCourseGroupsFallback(next);
+                  return next;
+                });
+                invalidateAppsScriptCache();
+              }
+              return res;
+            }}
+            onOpenScriptModal={() => setIsScriptModalOpen(true)}
             onOpenCompositionModal={(r, list) => {
               setSelectedRencontreForComposition(r);
               setModalRencontresList(list || null);
@@ -944,6 +1093,7 @@ export default function App() {
             clubInfo={clubInfo}
             onNavigateToRencontres={() => setActiveTab('rencontres')}
             onNavigateToInfos={() => setActiveTab('infos')}
+            onNavigateToMonEspace={() => setActiveTab('mon_espace')}
           />
         )}
 
