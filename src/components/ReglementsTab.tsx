@@ -300,7 +300,7 @@ export const ReglementsTab: React.FC<ReglementsTabProps> = ({ userRole = 'adhere
       {/* Notification discrète */}
       {toast && (
         <div
-          className={`fixed bottom-20 md:bottom-6 right-4 sm:right-6 z-50 px-4 py-3 rounded-2xl shadow-2xl flex items-center gap-2 border text-xs font-bold animate-slideUp ${
+          className={`fixed bottom-6 right-4 sm:right-6 z-50 px-4 py-3 rounded-2xl shadow-2xl flex items-center gap-2 border text-xs font-bold animate-slideUp ${
             toast.type === 'error'
               ? 'bg-rose-950/95 text-rose-100 border-rose-500/60'
               : 'bg-emerald-500 text-zinc-950 border-emerald-300'

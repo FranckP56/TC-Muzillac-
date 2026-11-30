@@ -25,6 +25,7 @@ import {
   ShoppingBag,
   Handshake,
   MessageSquare,
+  Menu,
 } from 'lucide-react';
 import { ActiveTab, UserRole } from '../types/tennis';
 import { UnlockRoleModal } from './UnlockRoleModal';
@@ -55,6 +56,8 @@ interface HeaderProps {
   onUpdateSaison?: (newSaison: string) => void;
   lastSyncFormatted?: string | null;
   isStale?: boolean;
+  onOpenNavDrawer?: () => void;
+  isNavDrawerOpen?: boolean;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -75,6 +78,8 @@ export const Header: React.FC<HeaderProps> = ({
   onUpdateSaison,
   lastSyncFormatted,
   isStale = false,
+  onOpenNavDrawer,
+  isNavDrawerOpen = false,
 }) => {
   const [isRoleDropdownOpen, setIsRoleDropdownOpen] = useState(false);
   const [isAdminSettingsOpen, setIsAdminSettingsOpen] = useState(false);
@@ -215,20 +220,31 @@ export const Header: React.FC<HeaderProps> = ({
         {/* Ligne 1 : Logo, Titre Club, Badge Ten'Up & Sélecteur de rôle épuré */}
         <div className="flex items-center justify-between h-14 sm:h-16 gap-2">
           
-          {/* Logo TCM */}
-          <div 
-            onClick={() => setActiveTab('infos')}
+          {/* Bouton TCM 2027 : ouvre le menu plein écran Navigation TCM */}
+          <button
+            type="button"
+            onClick={() => {
+              if (onOpenNavDrawer) onOpenNavDrawer();
+              else setActiveTab('infos');
+            }}
+            aria-label="Ouvrir le menu Navigation TCM"
+            aria-expanded={isNavDrawerOpen}
             className="flex items-center cursor-pointer group select-none shrink-0"
-            title={`Tennis Club de Muzillac • Saison ${saison}`}
+            title={`Menu Navigation TCM • Saison ${saison}`}
           >
             <div className="relative">
               <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-2xl bg-gradient-to-br from-[#BF360C] via-[#E65100] to-[#FF6D00] flex flex-col items-center justify-center font-heading font-black text-white shadow-lg shadow-orange-950/60 border border-orange-400/40 group-hover:scale-105 transition-transform duration-200">
                 <span className="text-xs font-black tracking-tight leading-none">TCM</span>
                 <span className="text-[9px] font-black text-orange-200 leading-none mt-0.5">{saison}</span>
               </div>
-              <div className="absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full bg-emerald-500 border-2 border-[#12151b] flex items-center justify-center" title={`Saison FFT ${saison} Active`} />
+              <div
+                className="absolute -bottom-1 -right-1 w-4 h-4 rounded-full bg-[#12151b] border border-orange-400/70 flex items-center justify-center shadow"
+                aria-hidden="true"
+              >
+                <Menu className="w-2.5 h-2.5 text-orange-300" />
+              </div>
             </div>
-          </div>
+          </button>
 
           {/* Côté Droit : Actualisation GSheet + Réglage Saison Admin + Sélecteur de rôle */}
           <div className="flex items-center space-x-2 shrink-0">

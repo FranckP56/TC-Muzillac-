@@ -222,7 +222,7 @@ export const InfosClubTab: React.FC<InfosClubTabProps> = ({
           </div>
 
           {clubInfo.permanencePedagogiqueVisible !== false && (clubInfo.horairesPermanence || clubInfo.permanencePedagogiqueLibelle) && (
-            <div className="pt-2 border-t border-[#232934] flex items-center justify-between text-xs text-zinc-400">
+            <div className="pt-2 border-t border-[#232934] flex flex-col sm:flex-row sm:items-center justify-between gap-1 sm:gap-2 text-xs text-zinc-400">
               <span>{clubInfo.permanencePedagogiqueLibelle || 'Permanences pédagogiques'}</span>
               <span className="text-orange-400 font-bold">
                 {clubInfo.horairesPermanence || 'Mercredi après-midi & Samedi matin'}
@@ -264,7 +264,7 @@ export const InfosClubTab: React.FC<InfosClubTabProps> = ({
           <div className="space-y-2.5">
             {/* 1. Président */}
             <div className="p-3 bg-[#11141a] rounded-2xl border border-zinc-800/80 space-y-1.5">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
                 <span className="text-[10px] font-black uppercase tracking-wider text-[#FF6D00] bg-orange-500/10 px-2 py-0.5 rounded-md border border-orange-500/20">
                   Président
                 </span>
@@ -307,7 +307,7 @@ export const InfosClubTab: React.FC<InfosClubTabProps> = ({
 
             {/* 2. Secrétaire */}
             <div className="p-3 bg-[#11141a] rounded-2xl border border-zinc-800/80 space-y-1.5">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
                 <span className="text-[10px] font-black uppercase tracking-wider text-purple-400 bg-purple-500/10 px-2 py-0.5 rounded-md border border-purple-500/20">
                   Secrétaire
                 </span>
@@ -350,7 +350,7 @@ export const InfosClubTab: React.FC<InfosClubTabProps> = ({
 
             {/* 3. Trésorier */}
             <div className="p-3 bg-[#11141a] rounded-2xl border border-zinc-800/80 space-y-1.5">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
                 <span className="text-[10px] font-black uppercase tracking-wider text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-md border border-emerald-500/20">
                   Trésorier
                 </span>
@@ -445,16 +445,16 @@ export const InfosClubTab: React.FC<InfosClubTabProps> = ({
           )}
 
           {clubInfo.badgeAccesVisible !== false && (clubInfo.badgeAccesMessage || clubInfo.ouvertureCourtsMessage) && (
-            <div className="pt-3 border-t border-[#232934] flex items-center justify-between text-xs text-zinc-400">
+            <div className="pt-3 border-t border-[#232934] flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 sm:gap-2 text-xs text-zinc-400">
               <span>
                 {!clubInfo.badgeAccesMessage ||
                 clubInfo.badgeAccesMessage.trim().toLowerCase() === 'accès sécurisé par badge'
                   ? 'Accès par clé électronique (personnelle ou boîte à clé)'
                   : clubInfo.badgeAccesMessage}
               </span>
-              <span className="text-emerald-400 font-bold flex items-center gap-1">
-                <CheckCircle className="w-3.5 h-3.5" />
-                {clubInfo.ouvertureCourtsMessage || 'Courts ouverts 7j/7'}
+              <span className="text-emerald-400 font-bold flex items-center gap-1 shrink-0">
+                <CheckCircle className="w-3.5 h-3.5 shrink-0" />
+                <span>{clubInfo.ouvertureCourtsMessage || 'Courts ouverts 7j/7'}</span>
               </span>
             </div>
           )}

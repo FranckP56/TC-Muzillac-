@@ -829,7 +829,7 @@ export const MonEspaceTab: React.FC<MonEspaceTabProps> = ({
               <ShieldCheck className="w-4 h-4 shrink-0" />
               <span>Espace vérifié · {session.maskedEmail}</span>
               <span className="text-zinc-500 font-medium">
-                · {session.rememberDevice !== false ? 'Appareil mémorisé (30 j)' : 'Session temporaire'}
+                · {session.rememberDevice !== false ? `Mémorisé (jusqu'au ${getSeasonExpirationLabel()})` : 'Session temporaire'}
               </span>
             </div>
             <h1 className="font-heading font-black text-white text-xl sm:text-2xl tracking-tight truncate">
@@ -911,46 +911,48 @@ export const MonEspaceTab: React.FC<MonEspaceTabProps> = ({
         )}
 
         {/* Navigation interne des 3 volets */}
-        <div className="grid grid-cols-3 gap-2 pt-2 border-t border-zinc-800/80">
+        <div className="grid grid-cols-3 gap-1.5 sm:gap-2 pt-2 border-t border-zinc-800/80">
           <button
             type="button"
             onClick={() => setActiveSubTab('fiche')}
-            className={`min-h-[44px] px-3 py-2 rounded-2xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition cursor-pointer ${
+            className={`min-h-[44px] px-1.5 sm:px-3 py-2 rounded-2xl text-[11px] sm:text-sm font-bold flex items-center justify-center gap-1 sm:gap-2 transition cursor-pointer ${
               activeSubTab === 'fiche'
                 ? 'bg-gradient-to-r from-[#BF360C] to-[#E65100] text-white shadow-md shadow-orange-950/40'
                 : 'bg-[#0b0e14] text-zinc-400 hover:text-white border border-zinc-800'
             }`}
           >
-            <UserCheck className="w-4 h-4 shrink-0" />
+            <UserCheck className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
             <span className="truncate">Ma Fiche</span>
           </button>
 
           <button
             type="button"
             onClick={() => setActiveSubTab('attestation')}
-            className={`min-h-[44px] px-3 py-2 rounded-2xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition cursor-pointer ${
+            className={`min-h-[44px] px-1.5 sm:px-3 py-2 rounded-2xl text-[11px] sm:text-sm font-bold flex items-center justify-center gap-1 sm:gap-2 transition cursor-pointer ${
               activeSubTab === 'attestation'
                 ? 'bg-gradient-to-r from-[#BF360C] to-[#E65100] text-white shadow-md shadow-orange-950/40'
                 : 'bg-[#0b0e14] text-zinc-400 hover:text-white border border-zinc-800'
             }`}
           >
-            <FileText className="w-4 h-4 shrink-0" />
-            <span className="truncate">Attestation PDF</span>
+            <FileText className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+            <span className="truncate">
+              Attestation<span className="hidden sm:inline"> PDF</span>
+            </span>
           </button>
 
           <button
             type="button"
             onClick={() => setActiveSubTab('convocations')}
-            className={`min-h-[44px] px-3 py-2 rounded-2xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition cursor-pointer ${
+            className={`min-h-[44px] px-1.5 sm:px-3 py-2 rounded-2xl text-[11px] sm:text-sm font-bold flex items-center justify-center gap-1 sm:gap-2 transition cursor-pointer ${
               activeSubTab === 'convocations'
                 ? 'bg-gradient-to-r from-[#BF360C] to-[#E65100] text-white shadow-md shadow-orange-950/40'
                 : 'bg-[#0b0e14] text-zinc-400 hover:text-white border border-zinc-800'
             }`}
           >
-            <Trophy className="w-4 h-4 shrink-0" />
+            <Trophy className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
             <span className="truncate">Convocations</span>
             {upcomingConvocations.length > 0 && (
-              <span className="font-mono tabular-nums text-[11px] font-black px-1.5 py-0.5 rounded-md bg-black/30">
+              <span className="font-mono tabular-nums text-[10px] sm:text-[11px] font-black px-1 sm:px-1.5 py-0.5 rounded-md bg-black/30 shrink-0">
                 {upcomingConvocations.length}
               </span>
             )}

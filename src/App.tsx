@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { Header } from './components/Header';
 import { AdherentsTab } from './components/AdherentsTab';
 import { RencontresTab } from './components/RencontresTab';
@@ -100,6 +100,7 @@ const sanitizeLoadedTarifs = (info: ClubInfo): ClubInfo => {
 export default function App() {
   // Navigation avec les onglets : 'Infos Club', 'Rencontres', 'Tutos', 'Troc', 'Licenciés', 'Enseignants', 'Adhérents', 'Règlements'
   const [activeTab, setActiveTab] = useState<ActiveTab>('rencontres');
+  const [isNavDrawerOpen, setIsNavDrawerOpen] = useState<boolean>(false);
 
   // Profils d'accès (admin, bureau, prof, capitaine, adherent)
   const [userRole, setUserRole] = useState<UserRole>(() => {
@@ -349,11 +350,24 @@ export default function App() {
     void loadPartenairesLive();
   }, [loadPartenairesLive]);
 
+  const isFetchingRef = useRef(false);
+  const lastFetchStartRef = useRef(0);
+
   /**
    * CHARGEMENT EN DIRECT VIA APPS SCRIPT ANTI-CACHE
    * GET direct vers TCM_APPS_SCRIPT_URL avec ?action=getAll&_t=Date.now()
    */
   const handleLoadFromRealFile = useCallback(async (isInitial = false) => {
+    const now = Date.now();
+    // Évite les rafales d'appels vers Google Apps Script quand un adhérent bascule sur mobile (Mail/OTP, WhatsApp, SMS...)
+    if (!isInitial && now - lastFetchStartRef.current < 60_000) {
+      return;
+    }
+    if (isFetchingRef.current) {
+      return;
+    }
+    isFetchingRef.current = true;
+    lastFetchStartRef.current = now;
     setIsLoadingFile(true);
     setFileLoadError(null);
     void loadPartenairesLive();
@@ -519,11 +533,12 @@ export default function App() {
         setFileLoadError(`Échec d'actualisation (${err.message || 'erreur réseau'}). Affichage des données de la dernière synchronisation.`);
       }
     } finally {
+      isFetchingRef.current = false;
       setIsLoadingFile(false);
     }
-  }, [gasUrl, selectedSpreadsheetId, adherents.length, rencontres.length]);
+  }, [gasUrl, selectedSpreadsheetId, adherents.length, rencontres.length, loadPartenairesLive]);
 
-  // Chargement systématique au montage + relecture automatique quand la fenêtre reprend le focus
+  // Chargement systématique au montage + relecture automatique (avec délai mini 60s) quand la fenêtre reprend le focus
   useEffect(() => {
     handleLoadFromRealFile(true);
 
@@ -847,10 +862,12 @@ export default function App() {
         onUpdateSaison={handleUpdateSaison}
         lastSyncFormatted={staleness.lastSyncFormatted}
         isStale={staleness.isStale}
+        onOpenNavDrawer={() => setIsNavDrawerOpen(true)}
+        isNavDrawerOpen={isNavDrawerOpen}
       />
 
-      {/* 2. CONTENU PRINCIPAL (espacement adapté au header 1 ligne sur mobile + barre du bas) */}
-      <main className={`flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 pt-20 md:pt-32 ${activeTab === 'infos' ? 'pb-8 md:pb-16' : 'pb-24 md:pb-16'}`}>
+      {/* 2. CONTENU PRINCIPAL (espacement libéré en bas sans bandeau fixe mobile) */}
+      <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 pt-20 md:pt-32 pb-8 md:pb-16">
         
         {/* BANNIÈRE D'ERREUR EXPLICITE SI LA CONNEXION ÉCHOUE (AUCUNE DONNÉE FICTIVE) */}
         {fileLoadError && (
@@ -1303,9 +1320,9 @@ export default function App() {
         onAddMatch={handleAddMatch}
       />
 
-      {/* 4. FOOTER (affiché uniquement sur la page Infos Club, avec dégagement mobile pour MobileBottomNav) */}
+      {/* 4. FOOTER (affiché uniquement sur la page Infos Club) */}
       {activeTab === 'infos' && (
-        <footer className="border-t border-[#1e232d] bg-[#090b0e] pt-6 pb-24 md:pb-6 px-4 text-center text-xs text-zinc-500">
+        <footer className="border-t border-[#1e232d] bg-[#090b0e] pt-6 pb-8 md:pb-6 px-4 text-center text-xs text-zinc-500">
           <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-3">
             <div className="flex items-center space-x-2">
               <span className="font-heading font-black text-white text-sm">Muzillac Tennis Club (TCM)</span>
@@ -1361,8 +1378,10 @@ export default function App() {
         </footer>
       )}
 
-      {/* 5. BARRE DE NAVIGATION FIXE EN BAS SUR MOBILE */}
+      {/* 5. MENU NAVIGATION TCM PLEIN ÉCRAN (OUVERT VIA LE BOUTON TCM 2027) */}
       <MobileBottomNav
+        isOpen={isNavDrawerOpen}
+        onClose={() => setIsNavDrawerOpen(false)}
         activeTab={activeTab}
         setActiveTab={setActiveTab}
         userRole={userRole}
