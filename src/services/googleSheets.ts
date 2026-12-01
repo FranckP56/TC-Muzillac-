@@ -1,4 +1,4 @@
-import { Adherent, Rencontre, MatchComposition, FrozenPlayerSlot, Enseignant, ClubInfo, ClubTarif, TrocAnnonce, GoSportOffre, BureauMemberEntry, PartenaireLogo, ClubEvent, CourseGroupSchedule, DatesCalendrierMap, JourSemaineCours } from '../types/tennis';
+import { Adherent, Rencontre, MatchComposition, FrozenPlayerSlot, Enseignant, ClubInfo, ClubTarif, TrocAnnonce, GoSportOffre, BureauMemberEntry, PartenaireLogo, ClubEvent, CourseGroupSchedule, DatesCalendrierMap, JourSemaineCours, CapitaineEntry } from '../types/tennis';
 import { parseAdherentRow, parseRencontreRow } from './sheetParsers';
 import { cleanRanking, isValidTennisRanking } from '../utils/ranking';
 import { normalizeDateString, parseDateToJs } from '../utils/dateUtils';
@@ -25,6 +25,7 @@ export const PARTENAIRES_SHEET_TITLE = 'Partenaires';
 export const EVENTS_SHEET_TITLE = 'Evenements_Club';
 export const COURS_GROUPES_SHEET_TITLE = 'Cours_Groupes';
 export const DATES_CALENDRIER_SHEET_TITLE = 'DatesCalendrier';
+export const CAPITAINES_SHEET_TITLE = 'Capitaines';
 
 export const TCM_CACHE_KEY = 'tcm_google_sheets_dataset_v3';
 export const TCM_LAST_SYNC_KEY = 'tcm_last_sync_timestamp';
@@ -167,6 +168,7 @@ export interface AppsScriptDataResult {
   evenements?: ClubEvent[];
   coursGroupes?: CourseGroupSchedule[];
   datesCalendrier?: DatesCalendrierMap;
+  capitaines?: CapitaineEntry[];
   raw?: any;
 }
 
@@ -187,6 +189,7 @@ export interface CachedDataset {
   evenements?: ClubEvent[];
   coursGroupes?: CourseGroupSchedule[];
   datesCalendrier?: DatesCalendrierMap;
+  capitaines?: CapitaineEntry[];
 }
 
 export function saveDatasetToCache(data: AppsScriptDataResult): void {
@@ -202,6 +205,7 @@ export function saveDatasetToCache(data: AppsScriptDataResult): void {
       evenements: data.evenements,
       coursGroupes: data.coursGroupes,
       datesCalendrier: data.datesCalendrier,
+      capitaines: data.capitaines,
     };
     localStorage.setItem(TCM_CACHE_KEY, JSON.stringify(dataset));
     localStorage.setItem(TCM_LAST_SYNC_KEY, String(dataset.timestamp));
@@ -584,6 +588,8 @@ function parseTarifsRows(rows: any[][]): ClubTarif[] {
       categorie = 'jeune';
     } else if (rawCat.includes('compet') || rawCat.includes('compét')) {
       categorie = 'competition';
+    } else if (rawCat.includes('autre')) {
+      categorie = 'autre';
     } else if (rawCat.includes('adhes') || rawCat.includes('adhés') || rawCat.includes('libre')) {
       categorie = 'adhesion';
     }
@@ -1162,6 +1168,13 @@ export async function fetchAllDataFromAppsScript(
     datesCalendrier = await fetchDatesCalendrierFallback(spreadsheetId || TCM_DEFAULT_SHEET_ID, accessToken);
   }
 
+  // 11. Parser Capitaines (Apps Script si présent, sinon fallback Sheets API / gviz)
+  const rawCapitaines = rawJson?.capitaines || rawJson?.Capitaines;
+  let capitaines = rawCapitaines ? parseCapitainesData(rawCapitaines) : [];
+  if (capitaines.length === 0) {
+    capitaines = await fetchCapitainesFallback(spreadsheetId || TCM_DEFAULT_SHEET_ID, accessToken);
+  }
+
   return {
     success: true,
     adherents,
@@ -1174,6 +1187,7 @@ export async function fetchAllDataFromAppsScript(
     evenements,
     coursGroupes,
     datesCalendrier,
+    capitaines: capitaines.length > 0 ? capitaines : undefined,
     raw: rawJson,
   };
 }
@@ -3707,4 +3721,203 @@ export async function fetchDatesCalendrierFallback(
   }
 
   return undefined;
+}
+
+/**
+ * =========================================================================
+ * MODULE CAPITAINES & LIENS TEN'UP (Onglet Google Sheets 'Capitaines')
+ * Col A : Équipes (ex: "H / 35 ans / équipe 1")
+ * Col B : Nom Prénom capitaine
+ * Col C : Licence, Col D : Portable, Col E : Mail, Col F : Lien Championnat Ten'Up
+ * =========================================================================
+ */
+
+function parseCapitainesEquipeCell(equipeRaw: string): {
+  sexe: string;
+  championnat: string;
+  numeroEquipe: string;
+} {
+  const clean = (equipeRaw || '').trim();
+  if (!clean) return { sexe: '', championnat: '', numeroEquipe: '' };
+
+  const firstSlash = clean.indexOf('/');
+  const lastSlash = clean.lastIndexOf('/');
+  if (firstSlash === -1 || firstSlash === lastSlash) {
+    return { sexe: '', championnat: clean, numeroEquipe: '' };
+  }
+
+  const sexe = clean.slice(0, firstSlash).trim();
+  const championnat = clean.slice(firstSlash + 1, lastSlash).trim();
+  const numeroEquipe = clean.slice(lastSlash + 1).trim();
+  return { sexe, championnat, numeroEquipe };
+}
+
+export function parseCapitainesData(raw: any): CapitaineEntry[] {
+  if (!Array.isArray(raw) || raw.length === 0) return [];
+
+  if (!Array.isArray(raw[0]) && typeof raw[0] === 'object') {
+    return raw
+      .filter((item: any) => item && (item.equipeRaw || item.equipes || item['Équipes'] || item.lienChampionnat || item['Lien Championnat']))
+      .map((item: any) => {
+        const equipeRaw = String(item.equipeRaw || item.equipes || item['Équipes'] || '').trim();
+        const parsedEquipe = parseCapitainesEquipeCell(equipeRaw);
+        return {
+          equipeRaw,
+          sexe: String(item.sexe || parsedEquipe.sexe || '').trim(),
+          championnat: String(item.championnat || parsedEquipe.championnat || '').trim(),
+          numeroEquipe: String(item.numeroEquipe || parsedEquipe.numeroEquipe || '').trim(),
+          nomPrenom: String(item.nomPrenom || item['Nom Prénom'] || '').trim(),
+          licence: String(item.licence || item['Licence'] || '').trim() || undefined,
+          portable: formatFrenchPhoneNumber(item.portable || item['Portable']) || undefined,
+          email: String(item.email || item['Mail'] || '').trim() || undefined,
+          lienChampionnat: String(item.lienChampionnat || item['Lien Championnat'] || '').trim() || undefined,
+        };
+      });
+  }
+
+  if (Array.isArray(raw[0])) {
+    const headers = raw[0].map((h: any) =>
+      String(h || '').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    );
+    const findCol = (candidates: string[], fallbackIdx: number) => {
+      const idx = headers.findIndex((h: string) =>
+        candidates.some((c) => h.includes(c))
+      );
+      return idx >= 0 ? idx : fallbackIdx;
+    };
+
+    const idxEquipe = findCol(['equipe'], 0);
+    const idxNom = findCol(['nom'], 1);
+    const idxLicence = findCol(['licence'], 2);
+    const idxPortable = findCol(['portable', 'tel'], 3);
+    const idxMail = findCol(['mail'], 4);
+    const idxLien = findCol(['lien', 'championnat', 'tenup'], 5);
+
+    const list: CapitaineEntry[] = [];
+    for (let i = 1; i < raw.length; i++) {
+      const row = raw[i];
+      if (!Array.isArray(row) || row.length === 0) continue;
+      const equipeRaw = String(row[idxEquipe] || '').trim();
+      const nomPrenom = String(row[idxNom] || '').trim();
+      const lienChampionnat = String(row[idxLien] || '').trim();
+      if (!equipeRaw && !lienChampionnat) continue;
+
+      const parsedEquipe = parseCapitainesEquipeCell(equipeRaw);
+      list.push({
+        equipeRaw,
+        sexe: parsedEquipe.sexe,
+        championnat: parsedEquipe.championnat,
+        numeroEquipe: parsedEquipe.numeroEquipe,
+        nomPrenom,
+        licence: String(row[idxLicence] || '').trim() || undefined,
+        portable: formatFrenchPhoneNumber(row[idxPortable]) || undefined,
+        email: String(row[idxMail] || '').trim() || undefined,
+        lienChampionnat: lienChampionnat || undefined,
+      });
+    }
+    return list;
+  }
+
+  return [];
+}
+
+function parseCapitainesGvizResponse(rawText: string): CapitaineEntry[] | undefined {
+  if (!rawText) return undefined;
+  const startIdx = rawText.indexOf('{');
+  const endIdx = rawText.lastIndexOf('}');
+  if (startIdx < 0 || endIdx <= startIdx) return undefined;
+
+  let json: any;
+  try {
+    json = JSON.parse(rawText.slice(startIdx, endIdx + 1));
+  } catch {
+    return undefined;
+  }
+
+  const cols: any[] = json?.table?.cols || [];
+  const rows: any[] = json?.table?.rows || [];
+  // L'onglet Capitaines a 6 colonnes (A..F). Adhérents en a > 15.
+  if (cols.length < 6 || cols.length > 12 || rows.length === 0) return undefined;
+
+  const col0Label = String(cols[0]?.label || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const col5Label = String(cols[5]?.label || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const headersLookRight =
+    col0Label.includes('equipe') ||
+    col5Label.includes('lien') ||
+    col5Label.includes('championnat');
+
+  const matrix: any[][] = [cols.map((c: any) => String(c?.label || '').trim())];
+  let hasTenUpUrl = false;
+
+  for (const r of rows) {
+    const c = r?.c;
+    if (!Array.isArray(c)) continue;
+    const rowVals = cols.map((_: any, idx: number) => {
+      const cell = c[idx];
+      if (!cell) return '';
+      const val = cell.f ?? cell.v ?? '';
+      return String(val).trim();
+    });
+    if (rowVals[5] && rowVals[5].toLowerCase().includes('tenup.fft.fr')) {
+      hasTenUpUrl = true;
+    }
+    matrix.push(rowVals);
+  }
+
+  if (!headersLookRight && !hasTenUpUrl) {
+    return undefined;
+  }
+
+  const parsed = parseCapitainesData(matrix);
+  return parsed.length > 0 ? parsed : undefined;
+}
+
+export async function fetchCapitainesFallback(
+  spreadsheetId?: string | null,
+  accessToken?: string | null
+): Promise<CapitaineEntry[]> {
+  const sheetId = spreadsheetId || TCM_DEFAULT_SHEET_ID;
+  if (!sheetId) return [];
+
+  if (accessToken) {
+    try {
+      const apiUrl = `https://sheets.googleapis.com/v4/spreadsheets/${sheetId}/values/${encodeURIComponent(CAPITAINES_SHEET_TITLE)}?valueRenderOption=UNFORMATTED_VALUE`;
+      const res = await fetch(apiUrl, {
+        headers: { Authorization: `Bearer ${accessToken}` },
+        cache: 'no-store',
+      });
+      if (res.ok) {
+        const json = await res.json();
+        const parsed = parseCapitainesData(json?.values || []);
+        if (parsed.length > 0) return parsed;
+      }
+    } catch {
+      // Fallback gviz
+    }
+  }
+
+  const gvizUrl = `https://docs.google.com/spreadsheets/d/${sheetId}/gviz/tq?tqx=out:json&headers=1&sheet=${encodeURIComponent(CAPITAINES_SHEET_TITLE)}&_t=${Date.now()}`;
+  try {
+    const pRes = await fetch(`/api/gas-proxy?url=${encodeURIComponent(gvizUrl)}`);
+    if (pRes.ok) {
+      const text = await pRes.text();
+      const parsed = parseCapitainesGvizResponse(text);
+      if (parsed && parsed.length > 0) return parsed;
+    }
+  } catch {
+    // Fallback direct
+  }
+
+  try {
+    const dRes = await fetch(gvizUrl, { method: 'GET', redirect: 'follow' });
+    if (dRes.ok) {
+      const text = await dRes.text();
+      const parsed = parseCapitainesGvizResponse(text);
+      if (parsed && parsed.length > 0) return parsed;
+    }
+  } catch {
+    // Ignore
+  }
+
+  return [];
 }

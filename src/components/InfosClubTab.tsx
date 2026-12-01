@@ -16,7 +16,7 @@ import {
   ExternalLink,
   Image as ImageIcon,
 } from 'lucide-react';
-import { ClubInfo, PartenaireLogo } from '../types/tennis';
+import { ClubInfo, ClubTarif, PartenaireLogo } from '../types/tennis';
 import { getNextFftMonthlyRankingRelease } from '../utils/fftCalendar';
 import { normalizePartnerSiteUrl } from '../utils/partnerLogos';
 import { PartenairesModal } from './PartenairesModal';
@@ -471,24 +471,203 @@ export const InfosClubTab: React.FC<InfosClubTabProps> = ({
             </h2>
           </div>
 
-          <div className="space-y-2.5 text-xs">
+          <div className="space-y-4 text-xs">
             {(!clubInfo.tarifs || clubInfo.tarifs.length === 0) ? (
               <p className="text-xs text-zinc-500 py-3 italic">Aucun tarif renseigné dans le classeur</p>
-            ) : (
-              clubInfo.tarifs.map((t) => (
-              <div
-                key={t.id}
-                className="p-2.5 bg-[#11141a] rounded-xl border border-zinc-800/80 flex items-center justify-between gap-2"
-              >
-                <div className="space-y-0.5">
-                  <span className="font-bold text-white">{t.label}</span>
-                  {t.description && <p className="text-[11px] text-zinc-400">{t.description}</p>}
-                </div>
-                <span className="font-heading font-black text-[#FF6D00] text-sm shrink-0 tabular-nums whitespace-nowrap">
-                  {t.montant} €
-                </span>
-              </div>
-            )))}
+            ) : (() => {
+              const allTarifs = clubInfo.tarifs || [];
+              const getTarifGroup = (t: ClubTarif): 'cotisations' | 'cours' | 'autres' => {
+                const lbl = (t.label || '').toLowerCase();
+                if (
+                  t.categorie === 'adhesion' ||
+                  ((/cotisation|adh[eé]sion|licenci[eé]\s*ext|pratique\s*libre/.test(lbl)) &&
+                    !/cours|collectif|[eé]cole|mini\s*tennis|entrain/.test(lbl))
+                ) {
+                  return 'cotisations';
+                }
+                if (
+                  t.categorie === 'adulte' ||
+                  (t.categorie === 'jeune' && !/^licence\s+fft\b/.test(lbl)) ||
+                  /cours|collectif|[eé]cole|mini\s*tennis|entrain/.test(lbl)
+                ) {
+                  return 'cours';
+                }
+                return 'autres';
+              };
+
+              const cotisationsSeules = allTarifs.filter((t) => getTarifGroup(t) === 'cotisations');
+              const coursCollectifs = allTarifs.filter((t) => getTarifGroup(t) === 'cours');
+              const autresFormules = allTarifs.filter((t) => getTarifGroup(t) === 'autres');
+
+              const renderTarifBadge = (t: ClubTarif, defaultType: 'adhesion' | 'cours' | 'autre') => {
+                const lbl = (t.label || '').toLowerCase();
+                if (defaultType === 'adhesion') {
+                  if (/jeune|enfant|ado|-\s*18/.test(lbl)) {
+                    return (
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-black border bg-emerald-500/20 text-emerald-300 border-emerald-500/40 shrink-0">
+                        Jeune
+                      </span>
+                    );
+                  }
+                  if (/adulte|senior/.test(lbl)) {
+                    return (
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-black border bg-sky-500/20 text-sky-300 border-sky-500/40 shrink-0">
+                        Adulte
+                      </span>
+                    );
+                  }
+                  return (
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-black border bg-purple-500/20 text-purple-300 border-purple-500/40 shrink-0">
+                      Adhésion
+                    </span>
+                  );
+                }
+                if (t.categorie === 'adulte' || (defaultType === 'cours' && /adulte/.test(lbl))) {
+                  return (
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-black border bg-sky-500/20 text-sky-300 border-sky-500/40 shrink-0">
+                      Adulte
+                    </span>
+                  );
+                }
+                if (t.categorie === 'jeune' || /jeune|enfant|mini/.test(lbl)) {
+                  return (
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-black border bg-emerald-500/20 text-emerald-300 border-emerald-500/40 shrink-0">
+                      Jeune
+                    </span>
+                  );
+                }
+                return (
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-black border bg-amber-500/20 text-amber-300 border-amber-500/40 shrink-0">
+                    {t.categorie === 'competition' ? 'Compétition' : 'Autre'}
+                  </span>
+                );
+              };
+
+              return (
+                <>
+                  {/* 1. Cotisations seules (Code couleur Adhésion : Violet + repères Adulte Bleu / Jeune Vert) */}
+                  {cotisationsSeules.length > 0 && (
+                    <div className="p-3 bg-[#11141a] rounded-2xl border border-purple-500/30 space-y-2">
+                      <div className="flex items-center justify-between gap-2 flex-wrap pb-1 border-b border-purple-500/20">
+                        <div className="flex items-center gap-2">
+                          <span className="w-2.5 h-2.5 rounded-full bg-purple-400 shrink-0" />
+                          <h3 className="font-heading font-black text-purple-200 text-xs uppercase tracking-wider">
+                            Cotisations seules
+                          </h3>
+                        </div>
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-purple-500/20 text-purple-300 border border-purple-500/40">
+                          Adhésion ({cotisationsSeules.length})
+                        </span>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        {cotisationsSeules.map((t) => (
+                          <div
+                            key={t.id}
+                            className="p-2.5 bg-[#0b0e14] rounded-xl border border-purple-500/20 flex items-center justify-between gap-2"
+                          >
+                            <div className="min-w-0 space-y-0.5">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                {renderTarifBadge(t, 'adhesion')}
+                                <span className="font-bold text-white">{t.label}</span>
+                              </div>
+                              {t.description && <p className="text-[11px] text-zinc-400">{t.description}</p>}
+                            </div>
+                            <span className="font-heading font-black text-[#FF6D00] text-sm shrink-0 tabular-nums whitespace-nowrap">
+                              {t.montant} €
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* 2. Cours collectifs (Codes couleurs Adulte : Bleu / Jeune : Vert) */}
+                  {coursCollectifs.length > 0 && (
+                    <div className="p-3 bg-[#11141a] rounded-2xl border border-sky-500/30 space-y-2">
+                      <div className="flex items-center justify-between gap-2 flex-wrap pb-1 border-b border-zinc-800">
+                        <div className="flex items-center gap-2">
+                          <span className="w-2.5 h-2.5 rounded-full bg-sky-400 shrink-0" />
+                          <h3 className="font-heading font-black text-zinc-100 text-xs uppercase tracking-wider">
+                            Cours collectifs
+                          </h3>
+                        </div>
+                        <div className="flex items-center gap-1">
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-sky-500/20 text-sky-300 border border-sky-500/40">
+                            Adulte
+                          </span>
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
+                            Jeune
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        {coursCollectifs.map((t) => {
+                          const isAdulte = t.categorie === 'adulte' || /adulte/i.test(t.label || '');
+                          return (
+                            <div
+                              key={t.id}
+                              className={`p-2.5 bg-[#0b0e14] rounded-xl border flex items-center justify-between gap-2 ${
+                                isAdulte ? 'border-sky-500/25' : 'border-emerald-500/25'
+                              }`}
+                            >
+                              <div className="min-w-0 space-y-0.5">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  {renderTarifBadge(t, 'cours')}
+                                  <span className="font-bold text-white">{t.label}</span>
+                                </div>
+                                {t.description && <p className="text-[11px] text-zinc-400">{t.description}</p>}
+                              </div>
+                              <span className="font-heading font-black text-[#FF6D00] text-sm shrink-0 tabular-nums whitespace-nowrap">
+                                {t.montant} €
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* 3. Autres formules */}
+                  {autresFormules.length > 0 && (
+                    <div className="p-3 bg-[#11141a] rounded-2xl border border-amber-500/25 space-y-2">
+                      <div className="flex items-center justify-between gap-2 flex-wrap pb-1 border-b border-amber-500/20">
+                        <div className="flex items-center gap-2">
+                          <span className="w-2.5 h-2.5 rounded-full bg-amber-400 shrink-0" />
+                          <h3 className="font-heading font-black text-amber-200 text-xs uppercase tracking-wider">
+                            Autres
+                          </h3>
+                        </div>
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-amber-500/20 text-amber-300 border border-amber-500/40">
+                          Autres ({autresFormules.length})
+                        </span>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        {autresFormules.map((t) => (
+                          <div
+                            key={t.id}
+                            className="p-2.5 bg-[#0b0e14] rounded-xl border border-zinc-800/80 flex items-center justify-between gap-2"
+                          >
+                            <div className="min-w-0 space-y-0.5">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                {renderTarifBadge(t, 'autre')}
+                                <span className="font-bold text-white">{t.label}</span>
+                              </div>
+                              {t.description && <p className="text-[11px] text-zinc-400">{t.description}</p>}
+                            </div>
+                            <span className="font-heading font-black text-[#FF6D00] text-sm shrink-0 tabular-nums whitespace-nowrap">
+                              {t.montant} €
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </>
+              );
+            })()}
           </div>
 
           {/* Modalités & Facilités de paiement (texte unique sans bulles redondantes) */}

@@ -27,11 +27,12 @@ import {
   MessageSquare,
   ArrowUp,
   ArrowDown,
-  ClipboardCheck
+  ExternalLink,
+  Navigation
 } from 'lucide-react';
 import { formatJourneeLabel, formatMuzillacClubName, isComiteMorbihanBye, getComiteByeScore } from './RencontresTab';
 import { motion, AnimatePresence } from 'motion/react';
-import { Adherent, ClubInfo, Rencontre, MatchComposition, FrozenPlayerSlot, UserRole } from '../types/tennis';
+import { Adherent, CapitaineEntry, ClubInfo, Rencontre, MatchComposition, FrozenPlayerSlot, UserRole } from '../types/tennis';
 import { checkFFT2027Eligibility, getRequiredSex, getYouthSurclassementLabel } from '../utils/fftEligibility';
 import { getRankingMeta, getRankingWeight, getDoubleRankingWeight, cleanRanking } from '../utils/ranking';
 import { checkSinglesRankingOrder, getNextFftMonthlyRankingRelease } from '../utils/fftCalendar';
@@ -48,10 +49,13 @@ import {
 import { 
   computeMatchRotationSchedule, 
   getAdverseClubFullAddress, 
+  getEffectiveMatchVenueInfo,
   addMinutesToTime,
   MatchSchedulePlan 
 } from '../utils/matchScheduling';
+import { findTenUpLinkForRencontre } from '../utils/tenUpLinks';
 import { ConfirmSaveCompositionModal } from './ConfirmSaveCompositionModal';
+import { MatchItineraryModal } from './MatchItineraryModal';
 import { saveCompositionToSheet } from '../services/googleSheets';
 import { getAccessToken } from '../services/auth';
 import { isLicencieMuzillac, isNonPlayingBureauMember } from '../utils/licencies';
@@ -100,6 +104,7 @@ interface CompositionModalProps {
   onOpenSondageModal?: (rencontre: Rencontre) => void;
   userRole?: UserRole;
   clubInfo?: ClubInfo;
+  capitaines?: CapitaineEntry[];
 }
 
 type SlotKey = 
@@ -126,9 +131,9 @@ export const CompositionModal: React.FC<CompositionModalProps> = ({
   spreadsheetName = 'Données_appli',
   onOpenGoogleSyncModal,
   saison = '2027',
-  onOpenSondageModal,
   userRole = 'adherent',
   clubInfo,
+  capitaines,
 }) => {
   // Navigation / Slider entre rencontres selon les critères actifs
   const [direction, setDirection] = useState<number>(1);
@@ -178,6 +183,8 @@ export const CompositionModal: React.FC<CompositionModalProps> = ({
     touchStartY.current = null;
   };
 
+  const [isItineraryModalOpen, setIsItineraryModalOpen] = useState(false);
+
   // Raccourcis clavier (Flèches et Echap)
   useEffect(() => {
     if (!rencontre || !isOpen) return;
@@ -187,12 +194,16 @@ export const CompositionModal: React.FC<CompositionModalProps> = ({
       } else if (e.key === 'ArrowRight') {
         handleNext();
       } else if (e.key === 'Escape') {
-        onClose();
+        if (isItineraryModalOpen) {
+          setIsItineraryModalOpen(false);
+        } else {
+          onClose();
+        }
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [handlePrev, handleNext, onClose, rencontre, isOpen]);
+  }, [handlePrev, handleNext, onClose, rencontre, isOpen, isItineraryModalOpen]);
 
   // État local de la composition (assaini selon le format de la rencontre)
   const [composition, setComposition] = useState<MatchComposition>(() => {
@@ -289,6 +300,7 @@ export const CompositionModal: React.FC<CompositionModalProps> = ({
     setActiveSlot(null);
     setBlockedAlertMessage(null);
     setValidationSuccess(null);
+    setIsItineraryModalOpen(false);
   }, [rencontre?.id]);
 
   // Slot en cours de sélection
@@ -1242,6 +1254,35 @@ export const CompositionModal: React.FC<CompositionModalProps> = ({
   const playersSmsHref = `sms:?body=${encodeURIComponent(playersSmsText)}`;
   const opponentSmsHref = `sms:${opponentSmsPhone}?body=${encodeURIComponent(opponentSmsText)}`;
 
+  const tenUpChampionnatLink = useMemo(
+    () => findTenUpLinkForRencontre(rencontre, capitaines),
+    [rencontre, capitaines]
+  );
+
+  const effectiveVenueLabel =
+    matchVenueInput === 'autre'
+      ? customVenueInput.trim() || 'Autre lieu personnalisé'
+      : matchVenueInput;
+
+  const effectiveRencontreForVenue: Rencontre = useMemo(
+    () => ({
+      ...rencontre,
+      composition: {
+        ...composition,
+        heureDebut: matchHourInput,
+        nombreCourts: matchCourtsInput,
+        lieuRencontre: effectiveVenueLabel,
+        logistiqueValidee: step1Done,
+      },
+    }),
+    [rencontre, composition, matchHourInput, matchCourtsInput, effectiveVenueLabel, step1Done]
+  );
+
+  const effectiveVenueInfo = useMemo(
+    () => getEffectiveMatchVenueInfo(effectiveRencontreForVenue),
+    [effectiveRencontreForVenue]
+  );
+
   if (!isOpen || !rencontre) return null;
 
   const s = (rencontre.sexeHomologation || '').toUpperCase();
@@ -1399,12 +1440,6 @@ export const CompositionModal: React.FC<CompositionModalProps> = ({
                     <span className="text-orange-400 font-normal">vs</span>{' '}
                     {formatMuzillacClubName(rencontre.clubVisiteurNom, rencontre.numeroEquipe)}
                   </h2>
-                  {isAdherentView && !isComiteBye && matchVenueInput && (
-                    <p className="text-[11px] text-zinc-300 mt-1 flex items-center gap-1.5 truncate">
-                      <MapPin className="w-3.5 h-3.5 text-orange-400 shrink-0" />
-                      <span className="truncate">{matchVenueInput === 'autre' ? (customVenueInput || 'Lieu personnalisé') : matchVenueInput}</span>
-                    </p>
-                  )}
                 </div>
               </div>
 
@@ -1418,6 +1453,33 @@ export const CompositionModal: React.FC<CompositionModalProps> = ({
 
             {/* ==================== CORPS MODALE AVEC DÉFILEMENT VERTICAL STRICT ==================== */}
             <div ref={modalBodyRef} className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-3.5 sm:p-6 space-y-4 sm:space-y-6 touch-pan-y">
+
+              {/* Adresse de la rencontre & Itinéraire juste sous le bandeau du haut (visible pour tous, y compris adhérents) */}
+              {!isComiteBye && (
+                <div className="p-3 sm:p-3.5 rounded-2xl bg-[#090b0e] border border-[#232934] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs">
+                  <div className="flex items-start gap-2.5 min-w-0">
+                    <MapPin className={`w-4 h-4 mt-0.5 shrink-0 ${effectiveVenueInfo.isExternalVenue ? 'text-sky-400' : 'text-amber-400'}`} />
+                    <div className="min-w-0">
+                      <span className="text-[10px] font-bold text-zinc-400 uppercase tracking-wider block">
+                        Adresse de la rencontre · {effectiveVenueInfo.title}
+                      </span>
+                      <p className="text-xs font-semibold text-white leading-snug mt-0.5">
+                        {effectiveVenueInfo.address}
+                      </p>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setIsItineraryModalOpen(true)}
+                    className="min-h-[38px] px-3.5 py-2 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/50 text-sky-200 hover:text-white text-xs font-black inline-flex items-center justify-center gap-1.5 transition cursor-pointer shrink-0 self-start sm:self-center"
+                    title="Ouvrir l'itinéraire GPS (Google Maps, Waze, Plans) et partager la localisation"
+                  >
+                    <Navigation className="w-3.5 h-3.5 shrink-0" />
+                    <span>Itinéraire</span>
+                  </button>
+                </div>
+              )}
 
               {/* ==================== BULLE DE RAPPEL DU RÈGLEMENT FFT ==================== */}
               {!isAdherentView && (hasIneligiblePlayer || !rankingOrderCheck.isValid || (compFormat.doubleWeightStrict && !!doublesWeightCheck.errorMessage) || !!scheduleCheck.warning) && (
@@ -1564,6 +1626,37 @@ export const CompositionModal: React.FC<CompositionModalProps> = ({
                   {comiteByeScore}
                 </span>
               )}
+            </div>
+          )}
+
+          {/* Lien direct vers le championnat correspondant sur Ten'Up (onglet Capitaines) */}
+          {tenUpChampionnatLink && (
+            <div className="p-3 sm:p-3.5 rounded-2xl bg-[#0e1420] border border-sky-500/35 flex items-center justify-between gap-3 flex-wrap">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-8 h-8 rounded-xl bg-sky-500/20 text-sky-300 border border-sky-500/35 flex items-center justify-center shrink-0">
+                  <Trophy className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-xs font-black text-white truncate">
+                    Championnat sur Ten&apos;Up
+                  </p>
+                  <p className="text-[11px] text-zinc-400 truncate">
+                    {rencontre.division ? `${rencontre.division}` : rencontre.categorieAgeHomologation}
+                    {rencontre.poule ? ` · Poule ${rencontre.poule.replace(/poule/i, '').trim()}` : ''}
+                    {' · '}Classement, poule et résultats officiels
+                  </p>
+                </div>
+              </div>
+
+              <a
+                href={tenUpChampionnatLink}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="min-h-[38px] px-3.5 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-black inline-flex items-center gap-1.5 transition shrink-0 shadow-md shadow-sky-950/50"
+              >
+                <span>Ouvrir sur Ten&apos;Up</span>
+                <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+              </a>
             </div>
           )}
 
@@ -1822,9 +1915,11 @@ export const CompositionModal: React.FC<CompositionModalProps> = ({
             </div>
           </div>
           ) : !isAdherentView && !isComiteBye ? (
-            <div className="p-3.5 sm:p-4 rounded-2xl bg-[#090b0e] border border-[#232934] flex items-center gap-2.5 text-xs text-zinc-400">
-              <Clock className="w-4 h-4 text-zinc-500 shrink-0" />
-              <span>Les horaires et le lieu de la rencontre seront affichés dès qu'ils seront validés par le capitaine.</span>
+            <div className="p-3.5 sm:p-4 rounded-2xl bg-[#090b0e] border border-[#232934] text-xs">
+              <div className="flex items-center gap-2.5 text-zinc-400">
+                <Clock className="w-4 h-4 text-zinc-500 shrink-0" />
+                <span>Les horaires et le lieu de la rencontre seront affichés dès qu&apos;ils seront validés par le capitaine.</span>
+              </div>
             </div>
           ) : null}
 
@@ -1948,58 +2043,6 @@ export const CompositionModal: React.FC<CompositionModalProps> = ({
             </div>
           </div>
           )}
-
-          {/* ==================== SONDAGE DES DISPONIBILITÉS DU MATCH ==================== */}
-          {onOpenSondageModal && userRole !== 'adherent' && (() => {
-            const dispoResponses = rencontre.disponibilites || [];
-            const dispoCount = dispoResponses.filter(d => d.statut === 'disponible').length;
-            const incertainCount = dispoResponses.filter(d => d.statut === 'incertain').length;
-            const indispoCount = dispoResponses.filter(d => d.statut === 'indisponible').length;
-
-            return (
-              <div className="p-3.5 sm:p-4 rounded-2xl bg-[#0e131d] border border-orange-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-                <div className="flex items-center space-x-3">
-                  <div className="w-9 h-9 rounded-xl bg-orange-500/20 text-orange-400 border border-orange-500/40 flex items-center justify-center shrink-0">
-                    <ClipboardCheck className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="font-heading font-black text-white text-xs sm:text-sm">
-                        Sondage des disponibilités de l'équipe
-                      </span>
-                      {dispoCount > 0 && (
-                        <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
-                          {dispoCount} disponible{dispoCount > 1 ? 's' : ''}
-                        </span>
-                      )}
-                      {incertainCount > 0 && (
-                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40">
-                          {incertainCount} incertain{incertainCount > 1 ? 's' : ''}
-                        </span>
-                      )}
-                      {indispoCount > 0 && (
-                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-500/20 text-rose-300 border border-rose-500/40">
-                          {indispoCount} indispo
-                        </span>
-                      )}
-                    </div>
-                    <p className="text-[11px] text-zinc-400 mt-0.5">
-                      Les disponibilités renseignées par les adhérents s'affichent automatiquement en tête de liste pour l'affectation aux simples et doubles.
-                    </p>
-                  </div>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => onOpenSondageModal(rencontre)}
-                  className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#BF360C] to-[#E65100] hover:brightness-110 text-white font-bold text-xs flex items-center gap-1.5 shrink-0 transition cursor-pointer shadow-md self-start sm:self-auto"
-                >
-                  <ClipboardCheck className="w-3.5 h-3.5" />
-                  <span>Consulter le sondage</span>
-                </button>
-              </div>
-            );
-          })()}
 
           {/* ==================== FORMAT SIMPLIFIÉ TYPE « ENREGISTRER » (COMPOSITION & ORDRE INDÉPENDANTS) ==================== */}
           {!isComiteBye && (
@@ -2714,6 +2757,13 @@ export const CompositionModal: React.FC<CompositionModalProps> = ({
         adherentsById={adherentsById}
         spreadsheetName={spreadsheetName}
         isSaving={isSavingToSheet}
+      />
+
+      {/* Modale Itinéraire & Localisation de la rencontre */}
+      <MatchItineraryModal
+        isOpen={isItineraryModalOpen}
+        onClose={() => setIsItineraryModalOpen(false)}
+        rencontre={effectiveRencontreForVenue}
       />
     </div>
   );

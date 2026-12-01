@@ -55,9 +55,10 @@ import {
   deleteCourseGroupInSheet,
   loadLocalCourseGroupsFallback,
   saveLocalCourseGroupsFallback,
-  fetchDatesCalendrierFallback
+  fetchDatesCalendrierFallback,
+  fetchCapitainesFallback
 } from './services/googleSheets';
-import { Adherent, AdherentSession, Rencontre, ClubInfo, ClubTarif, MatchComposition, UserRole, JoueurDisponibilite, ActiveTab, PartenaireLogo, ClubEvent, CourseGroupSchedule, DatesCalendrierMap } from './types/tennis';
+import { Adherent, AdherentSession, Rencontre, ClubInfo, ClubTarif, MatchComposition, UserRole, JoueurDisponibilite, ActiveTab, PartenaireLogo, ClubEvent, CourseGroupSchedule, DatesCalendrierMap, CapitaineEntry } from './types/tennis';
 import {
   clearStoredAdherentSession,
   loadStoredAdherentSession,
@@ -225,6 +226,9 @@ export default function App() {
   });
   const [datesCalendrier, setDatesCalendrier] = useState<DatesCalendrierMap | undefined>(
     () => initialCached?.datesCalendrier
+  );
+  const [capitaines, setCapitaines] = useState<CapitaineEntry[]>(
+    () => initialCached?.capitaines || []
   );
   const [clubInfo, setClubInfo] = useState<ClubInfo>(() => {
     const base = { ...INITIAL_CLUB_INFO };
@@ -429,6 +433,19 @@ export default function App() {
             .catch(() => {});
         }
 
+        // 2e. Mise à jour des Capitaines & Liens Ten'Up
+        if (Array.isArray(data.capitaines) && data.capitaines.length > 0) {
+          setCapitaines(data.capitaines);
+        } else {
+          void fetchCapitainesFallback(selectedSpreadsheetId, token)
+            .then((caps) => {
+              if (caps.length > 0) {
+                setCapitaines(caps);
+              }
+            })
+            .catch(() => {});
+        }
+
         // 3. Mise à jour des Infos Club réelles (Bureau, Enseignants, Installations, Tarifs, Club_Info)
         if (data.bureau || data.installations || data.tarifs || data.clubInfo) {
           setClubInfo(prev => {
@@ -606,6 +623,18 @@ export default function App() {
           .then((dc) => {
             if (dc && Object.keys(dc).length > 0) {
               setDatesCalendrier(dc);
+            }
+          })
+          .catch(() => {});
+      }
+
+      if (Array.isArray(data.capitaines) && data.capitaines.length > 0) {
+        setCapitaines(data.capitaines);
+      } else {
+        void fetchCapitainesFallback(selectedSpreadsheetId, token)
+          .then((caps) => {
+            if (caps.length > 0) {
+              setCapitaines(caps);
             }
           })
           .catch(() => {});
@@ -1224,6 +1253,7 @@ export default function App() {
           onOpenSondageModal={(r) => setSelectedRencontreForSondage(r)}
           userRole={userRole}
           clubInfo={clubInfo}
+          capitaines={capitaines}
         />
       )}
 

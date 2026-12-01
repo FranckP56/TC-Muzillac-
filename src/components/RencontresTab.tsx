@@ -21,7 +21,6 @@ import {
   Lock,
   Info,
   Scale,
-  ClipboardCheck,
   Users,
   Award,
   Search,
@@ -61,7 +60,6 @@ import {
   getZoneBSchoolHolidayInfo,
   isDualTeacherCourse,
 } from '../utils/courseSchedule';
-import { MatchItineraryModal } from './MatchItineraryModal';
 import { PlanningCalendarGrid } from './PlanningCalendarGrid';
 import { ClubEventDetailModal, ClubEventFormModal } from './ClubEventModals';
 import { CourseGroupFormModal } from './CourseGroupModals';
@@ -205,16 +203,12 @@ export const RencontresTab: React.FC<RencontresTabProps> = ({
   onDeleteCourseGroup,
   onOpenScriptModal,
   onOpenCompositionModal,
-  onOpenSondageModal,
-  onUpdateMatchHour,
   userRole = 'bureau',
   onRefreshData,
   isAutoSyncing = false,
   saison = '2027',
 }) => {
   const [searchQuery, setSearchQuery] = useState<string>('');
-  const [selectedItineraryMatch, setSelectedItineraryMatch] = useState<Rencontre | null>(null);
-  const [customHourMatchIds, setCustomHourMatchIds] = useState<Record<string, boolean>>({});
   const [brokenEventImages, setBrokenEventImages] = useState<Record<string, boolean>>({});
 
   const canManageEvents = userRole === 'admin' || userRole === 'bureau' || userRole === 'prof';
@@ -1833,9 +1827,9 @@ export const RencontresTab: React.FC<RencontresTabProps> = ({
             const isComiteBye = isComiteMorbihanBye(r);
             const comiteByeScore = isComiteBye ? getComiteByeScore(r) : '';
             const isLogisticsValidated = isMatchLogisticsValidated(r);
+            const isOrdreValidated = Boolean(r.composition?.ordreValide);
             const isHome = r.clubAccueilNom.toLowerCase().includes('muzillac');
             const compStatus = getCompositionStatus(r);
-            const venueInfo = getEffectiveMatchVenueInfo(r);
             const matchHour = r.composition?.heureDebut || '14:00';
             
             // Calcul indicatif du score (victoire automatique 3/0, 4/0, 5/0 ou 6/0 contre COMITE MORBIHAN TENNIS / Exempt)
@@ -1895,28 +1889,11 @@ export const RencontresTab: React.FC<RencontresTabProps> = ({
                         </span>
                       )}
 
-                      {/* Statut de composition de l'équipe (masqué si journée off Comité) */}
-                      {isComiteBye ? (
+                      {isComiteBye && (
                         <span className="text-[9px] px-2 py-0.5 rounded font-black bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 flex items-center gap-1 shadow-sm">
                           <CheckCircle2 className="w-3 h-3 text-emerald-400" /> Journée off
                         </span>
-                      ) : compStatus.isValidated ? (
-                        <span className="text-[9px] px-2 py-0.5 rounded font-black bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 flex items-center gap-1 shadow-sm">
-                          <CheckCircle2 className="w-3 h-3 text-emerald-400" /> Équipe validée
-                        </span>
-                      ) : compStatus.doubleWeightIssue ? (
-                        <span className="text-[9px] px-2 py-0.5 rounded font-black bg-rose-500/20 text-rose-400 border border-rose-500/30">
-                          Poids D1 &lt; D2
-                        </span>
-                      ) : compStatus.hasIssue ? (
-                        <span className="text-[9px] px-2 py-0.5 rounded font-black bg-rose-500/20 text-rose-400 border border-rose-500/30">
-                          Inéligible
-                        </span>
-                      ) : compStatus.count > 0 ? (
-                        <span className="text-[9px] px-2 py-0.5 rounded font-bold bg-amber-500/15 text-amber-300 border border-amber-500/30">
-                          Équipe ({compStatus.count}/{compStatus.required})
-                        </span>
-                      ) : null}
+                      )}
                     </div>
 
                     {/* Bulle Domicile / Extérieur / Exempt */}
@@ -1991,108 +1968,68 @@ export const RencontresTab: React.FC<RencontresTabProps> = ({
                     </div>
                   </div>
 
-                  {/* Ligne 3 : Masquée pour Journée Off et masquée tant que l'horaire/lieu ne sont pas validés */}
+                  {/* Ligne 3 : 3 bulles d'état (Date & heure, Composition, Ordre) grisées -> vertes une fois validées */}
                   {isComiteBye ? (
                     <div className="flex items-center gap-2 text-[11px] text-emerald-300/95 bg-emerald-950/35 px-3 py-2 rounded-2xl border border-emerald-500/30">
                       <Trophy className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
                       <span>Journée off (poule impaire) — Victoire {comiteByeScore} pour Muzillac (aucun match)</span>
                     </div>
-                  ) : isLogisticsValidated ? (
-                    <div className="flex flex-col gap-1.5 text-xs bg-[#12151b]/80 p-2.5 rounded-2xl border border-zinc-800/80">
-                      <div className="flex items-center justify-between gap-1.5 text-zinc-300 text-[11px] flex-wrap">
-                        <div className="flex items-center gap-1.5">
-                          <Clock className="w-3.5 h-3.5 text-orange-400 shrink-0" />
-                          <span className="text-zinc-400">Horaire :</span>
-                          {userRole === 'admin' || userRole === 'bureau' ? (
-                            <div 
-                              className="flex items-center gap-1"
-                              onClick={(e) => e.stopPropagation()}
-                            >
-                              {(() => {
-                                const isCustomHour = Boolean(customHourMatchIds[r.id]) || (matchHour !== '09:00' && matchHour !== '14:00');
-                                return (
-                                  <>
-                                    <select
-                                      value={isCustomHour ? 'autre' : matchHour}
-                                      onChange={(e) => {
-                                        const val = e.target.value;
-                                        if (val === 'autre') {
-                                          setCustomHourMatchIds(prev => ({ ...prev, [r.id]: true }));
-                                        } else {
-                                          setCustomHourMatchIds(prev => ({ ...prev, [r.id]: false }));
-                                          onUpdateMatchHour?.(r.id, val);
-                                        }
-                                      }}
-                                      className="bg-black/70 border border-zinc-700 hover:border-orange-500 rounded px-1.5 py-0.5 text-white font-mono font-bold text-[11px] cursor-pointer focus:outline-none"
-                                      title="Changer l'horaire de la rencontre"
-                                    >
-                                      <option value="09:00">09:00</option>
-                                      <option value="14:00">14:00</option>
-                                      <option value="autre">⚙️ {matchHour !== '09:00' && matchHour !== '14:00' ? matchHour : 'Autre...'}</option>
-                                    </select>
-                                    {isCustomHour && (
-                                      <input
-                                        type="time"
-                                        value={matchHour}
-                                        onChange={(e) => {
-                                          if (e.target.value) {
-                                            onUpdateMatchHour?.(r.id, e.target.value);
-                                          }
-                                        }}
-                                        className="bg-black/70 border border-orange-500/70 rounded px-1 py-0.5 text-white font-mono text-[11px] w-20 [color-scheme:dark]"
-                                        title="Horaire personnalisé"
-                                      />
-                                    )}
-                                  </>
-                                );
-                              })()}
-                            </div>
-                          ) : (
-                            <strong className="text-white font-mono">{matchHour}</strong>
-                          )}
-                        </div>
-                        <div className="flex items-center gap-1">
-                          <span className="text-zinc-500 font-bold">•</span>
-                          <span className="text-zinc-300 font-medium">Sur {r.composition?.nombreCourts || 2} courts</span>
-                        </div>
-                      </div>
-
-                      {/* Lieu & Adresse effective sélectionnée sur la fiche (Clos des Moines, Nivillac, salle repli ou club adverse) */}
-                      <div className="text-[11px] text-zinc-400 pt-1.5 border-t border-zinc-800/60">
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setSelectedItineraryMatch(r);
-                          }}
-                          className="w-full flex items-start gap-2 text-left hover:text-white transition group/loc cursor-pointer"
-                          title="Ouvrir l'itinéraire Maps et partager la localisation"
-                        >
-                          <MapPin className={`w-3.5 h-3.5 mt-0.5 shrink-0 ${venueInfo.isExternalVenue ? 'text-sky-400 group-hover/loc:text-sky-300' : 'text-amber-400 group-hover/loc:text-amber-300'}`} />
-                          <div className="flex-1 min-w-0">
-                            <div className="flex items-center justify-between gap-1">
-                              <span className="text-zinc-200 group-hover/loc:text-white font-semibold truncate underline decoration-dotted decoration-zinc-600 underline-offset-2">
-                                {venueInfo.title}
-                              </span>
-                              <span className={`text-[9px] px-2 py-0.5 rounded-full font-bold shrink-0 shadow-sm ${
-                                venueInfo.isExternalVenue
-                                  ? 'bg-sky-500/25 text-sky-200 border border-sky-400/50 group-hover/loc:bg-sky-500/35'
-                                  : 'bg-amber-500/25 text-amber-300 border border-amber-500/50'
-                              }`}>
-                                {venueInfo.badgeLabel}
-                              </span>
-                            </div>
-                            <p className="text-[10px] text-zinc-400 group-hover/loc:text-zinc-300 leading-tight mt-0.5">
-                              {venueInfo.address}
-                            </p>
-                          </div>
-                        </button>
-                      </div>
-                    </div>
                   ) : (
-                    <div className="flex items-center gap-1.5 text-[11px] text-zinc-500 bg-[#12151b]/60 px-3 py-2 rounded-2xl border border-zinc-800/60">
-                      <Clock className="w-3.5 h-3.5 text-zinc-600 shrink-0" />
-                      <span>Horaire et lieu en attente de validation</span>
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      {/* 1. Date et heure */}
+                      <span
+                        className={`text-[10px] px-2.5 py-0.5 rounded-lg inline-flex items-center gap-1 border tabular-nums ${
+                          isLogisticsValidated
+                            ? 'font-black font-mono bg-emerald-500/20 text-emerald-400 border-emerald-500/30 shadow-sm'
+                            : 'font-semibold bg-zinc-800/50 text-zinc-500 border-zinc-700/50'
+                        }`}
+                      >
+                        <Clock className={`w-3 h-3 shrink-0 ${isLogisticsValidated ? 'text-emerald-400' : 'text-zinc-500'}`} />
+                        <span>{isLogisticsValidated ? matchHour : 'Date & heure'}</span>
+                      </span>
+
+                      {/* 2. Composition */}
+                      {compStatus.isValidated ? (
+                        <span className="text-[10px] px-2.5 py-0.5 rounded-lg font-black bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 inline-flex items-center gap-1 shadow-sm">
+                          <CheckCircle2 className="w-3 h-3 text-emerald-400 shrink-0" />
+                          <span>Composition</span>
+                        </span>
+                      ) : compStatus.doubleWeightIssue ? (
+                        <span className="text-[10px] px-2.5 py-0.5 rounded-lg font-black bg-rose-500/20 text-rose-400 border border-rose-500/30">
+                          Poids D1 &lt; D2
+                        </span>
+                      ) : compStatus.hasIssue ? (
+                        <span className="text-[10px] px-2.5 py-0.5 rounded-lg font-black bg-rose-500/20 text-rose-400 border border-rose-500/30">
+                          Inéligible
+                        </span>
+                      ) : (
+                        <span
+                          className={`text-[10px] px-2.5 py-0.5 rounded-lg font-semibold border inline-flex items-center gap-1 ${
+                            compStatus.count > 0
+                              ? 'bg-zinc-800/60 text-zinc-400 border-zinc-700/60'
+                              : 'bg-zinc-800/50 text-zinc-500 border-zinc-700/50'
+                          }`}
+                        >
+                          <CheckCircle2 className="w-3 h-3 text-zinc-600 shrink-0" />
+                          <span>
+                            {compStatus.count > 0
+                              ? `Composition (${compStatus.count}/${compStatus.required})`
+                              : 'Composition'}
+                          </span>
+                        </span>
+                      )}
+
+                      {/* 3. Ordre */}
+                      <span
+                        className={`text-[10px] px-2.5 py-0.5 rounded-lg inline-flex items-center gap-1 border ${
+                          isOrdreValidated
+                            ? 'font-black bg-emerald-500/20 text-emerald-400 border-emerald-500/30 shadow-sm'
+                            : 'font-semibold bg-zinc-800/50 text-zinc-500 border-zinc-700/50'
+                        }`}
+                      >
+                        <CheckCircle2 className={`w-3 h-3 shrink-0 ${isOrdreValidated ? 'text-emerald-400' : 'text-zinc-600'}`} />
+                        <span>Ordre</span>
+                      </span>
                     </div>
                   )}
                 </div>
@@ -2490,13 +2427,6 @@ export const RencontresTab: React.FC<RencontresTabProps> = ({
         </div>,
         document.body
       )}
-
-      {/* Modale d'itinéraire et localisation partageable */}
-      <MatchItineraryModal
-        isOpen={!!selectedItineraryMatch}
-        rencontre={selectedItineraryMatch}
-        onClose={() => setSelectedItineraryMatch(null)}
-      />
 
       {/* Modale Fiche Détaillée / Affiche d'une animation club */}
       <ClubEventDetailModal

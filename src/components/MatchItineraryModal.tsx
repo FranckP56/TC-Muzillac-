@@ -89,7 +89,7 @@ export const MatchItineraryModal: React.FC<MatchItineraryModalProps> = ({
   };
 
   const modalContent = (
-    <div className="fixed inset-0 z-[99999] flex items-center justify-center p-3 sm:p-4 bg-black/85 backdrop-blur-sm animate-fadeIn overflow-y-auto">
+    <div className="fixed inset-0 z-[100020] flex items-center justify-center p-3 sm:p-4 bg-black/85 backdrop-blur-sm animate-fadeIn overflow-y-auto" onClick={onClose}>
       <div 
         className="w-full max-w-xl bg-[#131720] border-2 border-zinc-700 rounded-3xl overflow-hidden shadow-2xl relative text-left my-auto max-h-[92vh] flex flex-col"
         onClick={(e) => e.stopPropagation()}

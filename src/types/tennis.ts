@@ -168,8 +168,20 @@ export interface ClubTarif {
   id: string;
   label: string;
   montant: number;
-  categorie: 'jeune' | 'adulte' | 'competition' | 'adhesion';
+  categorie: 'jeune' | 'adulte' | 'competition' | 'adhesion' | 'autre';
   description?: string;
+}
+
+export interface CapitaineEntry {
+  equipeRaw: string;
+  sexe: string;
+  championnat: string;
+  numeroEquipe: string;
+  nomPrenom: string;
+  licence?: string;
+  portable?: string;
+  email?: string;
+  lienChampionnat?: string;
 }
 
 export interface MatchSlotSchedule {

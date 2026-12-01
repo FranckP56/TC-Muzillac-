@@ -136,7 +136,7 @@ export const EditClubInfoModal: React.FC<EditClubInfoModalProps> = ({
   const [newInstallation, setNewInstallation] = useState('');
   const [newTarifLabel, setNewTarifLabel] = useState('');
   const [newTarifMontant, setNewTarifMontant] = useState<number>(150);
-  const [newTarifCat, setNewTarifCat] = useState<'jeune' | 'adulte' | 'competition' | 'adhesion'>('adulte');
+  const [newTarifCat, setNewTarifCat] = useState<ClubTarif['categorie']>('adulte');
   const [newTarifDesc, setNewTarifDesc] = useState('');
 
   const clubLicencies = useMemo(() => {
@@ -310,7 +310,7 @@ export const EditClubInfoModal: React.FC<EditClubInfoModalProps> = ({
     setNewTarifMontant(150);
   };
 
-  const handleUpdateTarifCategory = (id: string, newCat: 'jeune' | 'adulte' | 'competition' | 'adhesion') => {
+  const handleUpdateTarifCategory = (id: string, newCat: ClubTarif['categorie']) => {
     setFormData(prev => ({
       ...prev,
       tarifs: (prev.tarifs || []).map(t => t.id === id ? { ...t, categorie: newCat } : t),
@@ -1221,13 +1221,13 @@ export const EditClubInfoModal: React.FC<EditClubInfoModalProps> = ({
                         {/* Sélecteur de catégorie / pastille en ligne */}
                         <select
                           value={t.categorie}
-                          onChange={(e) => handleUpdateTarifCategory(t.id, e.target.value as any)}
+                          onChange={(e) => handleUpdateTarifCategory(t.id, e.target.value as ClubTarif['categorie'])}
                           className={`px-2.5 py-1.5 rounded-xl text-xs font-black border outline-none cursor-pointer shrink-0 transition ${
                             t.categorie === 'adulte'
                               ? 'bg-sky-500/20 text-sky-300 border-sky-500/40 hover:bg-sky-500/30'
                               : t.categorie === 'adhesion'
                               ? 'bg-purple-500/20 text-purple-300 border-purple-500/40 hover:bg-purple-500/30'
-                              : t.categorie === 'competition'
+                              : t.categorie === 'competition' || t.categorie === 'autre'
                               ? 'bg-amber-500/20 text-amber-300 border-amber-500/40 hover:bg-amber-500/30'
                               : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40 hover:bg-emerald-500/30'
                           }`}
@@ -1237,6 +1237,7 @@ export const EditClubInfoModal: React.FC<EditClubInfoModalProps> = ({
                           <option value="adhesion" className="bg-[#171b23] text-purple-300">● Adhésion seule (Violet)</option>
                           <option value="jeune" className="bg-[#171b23] text-emerald-300">● Jeune (Vert)</option>
                           <option value="competition" className="bg-[#171b23] text-amber-300">● Compétition (Orange)</option>
+                          <option value="autre" className="bg-[#171b23] text-amber-300">● Autre (Orange)</option>
                         </select>
 
                         {/* Intitulé éditable */}
@@ -1313,13 +1314,13 @@ export const EditClubInfoModal: React.FC<EditClubInfoModalProps> = ({
                     <label className="text-[10px] text-zinc-400 block mb-1">Catégorie / Pastille *</label>
                     <select
                       value={newTarifCat}
-                      onChange={(e) => setNewTarifCat(e.target.value as any)}
+                      onChange={(e) => setNewTarifCat(e.target.value as ClubTarif['categorie'])}
                       className={`w-full px-3 py-2 rounded-xl border text-xs font-bold outline-none cursor-pointer ${
                         newTarifCat === 'adulte'
                           ? 'bg-sky-950/40 border-sky-500/50 text-sky-300'
                           : newTarifCat === 'adhesion'
                           ? 'bg-purple-950/40 border-purple-500/50 text-purple-300'
-                          : newTarifCat === 'competition'
+                          : newTarifCat === 'competition' || newTarifCat === 'autre'
                           ? 'bg-amber-950/40 border-amber-500/50 text-amber-300'
                           : 'bg-emerald-950/40 border-emerald-500/50 text-emerald-300'
                       }`}
@@ -1328,6 +1329,7 @@ export const EditClubInfoModal: React.FC<EditClubInfoModalProps> = ({
                       <option value="adhesion" className="bg-[#171b23] text-purple-300">● Adhésion seule (Pastille violette)</option>
                       <option value="jeune" className="bg-[#171b23] text-emerald-300">● Jeune (Pastille verte)</option>
                       <option value="competition" className="bg-[#171b23] text-amber-300">● Compétition (Pastille orange)</option>
+                      <option value="autre" className="bg-[#171b23] text-amber-300">● Autre (Pastille orange)</option>
                     </select>
                   </div>
 
