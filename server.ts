@@ -5,6 +5,17 @@ import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { lookupGoSportProductByReference } from './server/gosportLookup.ts';
+import {
+  dispatchPushNotifications,
+  fetchSubscriptionsFromSheet,
+  generateFreshVapidKeys,
+  getVapidConfig,
+  removeSubscriptionFromSheet,
+  sanitizeSubscriptionMetadata,
+  saveSubscriptionToSheet,
+  validatePushSubscription,
+  verifyPushAdminAuth,
+} from './server/pushService.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 3000;
@@ -190,6 +201,127 @@ async function createApp() {
     } catch {
       res.status(502).send('Image proxy error');
     }
+  });
+
+  // 4. Web Push (VAPID) + Google Sheets Push_Subscriptions
+  app.get('/api/push-config', (_req: Request, res: Response) => {
+    const config = getVapidConfig();
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      success: true,
+      configured: config.configured,
+      hasAdminSecret: config.hasAdminSecret,
+      publicKey: config.configured ? config.publicKey : null,
+    });
+  });
+
+  app.post('/api/push-subscribe', async (req: Request, res: Response) => {
+    try {
+      const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : req.body || {};
+      const validation = validatePushSubscription(body.subscription);
+      if (!validation.valid || !validation.subscription) {
+        res.status(400).json({ success: false, error: validation.error || 'Subscription invalide.' });
+        return;
+      }
+
+      const metadata = sanitizeSubscriptionMetadata(body);
+      await saveSubscriptionToSheet(validation.subscription, metadata);
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ success: true });
+    } catch (err: any) {
+      res.status(502).json({
+        success: false,
+        error: err?.message || "Impossible d'enregistrer l'abonnement Push.",
+      });
+    }
+  });
+
+  app.post('/api/push-unsubscribe', async (req: Request, res: Response) => {
+    try {
+      const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : req.body || {};
+      const endpoint = typeof body.endpoint === 'string' ? body.endpoint.trim() : '';
+      const check = validatePushSubscription({
+        endpoint,
+        keys: { p256dh: 'placeholder', auth: 'placeholder' },
+      });
+      if (!check.valid || !check.subscription) {
+        res.status(400).json({ success: false, error: check.error || 'Endpoint invalide.' });
+        return;
+      }
+
+      await removeSubscriptionFromSheet(check.subscription.endpoint);
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ success: true });
+    } catch (err: any) {
+      res.status(502).json({
+        success: false,
+        error: err?.message || "Impossible de supprimer l'abonnement Push.",
+      });
+    }
+  });
+
+  app.all('/api/push-send', async (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const authCheck = verifyPushAdminAuth(req.headers.authorization, req.headers['x-push-secret']);
+    if (!authCheck.ok) {
+      res.status(authCheck.status).json({ success: false, error: authCheck.error });
+      return;
+    }
+
+    if (req.method === 'GET') {
+      try {
+        const subs = await fetchSubscriptionsFromSheet();
+        const byRole: Record<string, number> = {};
+        subs.forEach((s) => {
+          const r = s.role || 'adherent';
+          byRole[r] = (byRole[r] || 0) + 1;
+        });
+        res.json({ success: true, totalSubscribers: subs.length, byRole });
+      } catch (err: any) {
+        res.status(502).json({
+          success: false,
+          error: err?.message || 'Erreur lors de la lecture des abonnés Push.',
+        });
+      }
+      return;
+    }
+
+    if (req.method !== 'POST') {
+      res.status(405).json({ success: false, error: 'Method Not Allowed' });
+      return;
+    }
+
+    try {
+      const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : req.body || {};
+      const result = await dispatchPushNotifications({
+        title: body.title,
+        body: body.body,
+        url: body.url,
+        tag: body.tag,
+        targetRole: body.targetRole,
+        targetLicences: Array.isArray(body.targetLicences) ? body.targetLicences : undefined,
+        targetTopics: Array.isArray(body.targetTopics) ? body.targetTopics : undefined,
+      });
+      res.json(result);
+    } catch (err: any) {
+      const msg = String(err?.message || "Erreur lors de l'envoi des notifications.");
+      const status = msg.includes('obligatoires') ? 400 : 500;
+      res.status(status).json({ success: false, error: msg });
+    }
+  });
+
+  app.post('/api/push-vapid-generate', (req: Request, res: Response) => {
+    const config = getVapidConfig();
+    if (config.hasAdminSecret) {
+      const authCheck = verifyPushAdminAuth(req.headers.authorization, req.headers['x-push-secret']);
+      if (!authCheck.ok) {
+        res.status(authCheck.status).json({ success: false, error: authCheck.error });
+        return;
+      }
+    }
+    const generated = generateFreshVapidKeys();
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ success: true, ...generated });
   });
 
   const httpServer = http.createServer(app);

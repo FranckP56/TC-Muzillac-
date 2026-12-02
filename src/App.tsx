@@ -27,6 +27,10 @@ import { ReglesFftModal } from './components/ReglesFftModal';
 import { AttestationModal } from './components/AttestationModal';
 import { RelanceModal } from './components/RelanceModal';
 import { PartenairesTab } from './components/PartenairesTab';
+import { PushNotificationsModal } from './components/PushNotificationsModal';
+import { PwaUpdateBanner } from './components/PwaUpdateBanner';
+import { usePWAUpdate } from './hooks/usePWAUpdate';
+import { usePushNotifications } from './hooks/usePushNotifications';
 import { User } from 'firebase/auth';
 import { AlertTriangle, RefreshCw } from 'lucide-react';
 import { initAuth, getAccessToken } from './services/auth';
@@ -100,7 +104,29 @@ const sanitizeLoadedTarifs = (info: ClubInfo): ClubInfo => {
 
 export default function App() {
   // Navigation avec les onglets : 'Infos Club', 'Rencontres', 'Tutos', 'Troc', 'Licenciés', 'Enseignants', 'Adhérents', 'Règlements'
-  const [activeTab, setActiveTab] = useState<ActiveTab>('rencontres');
+  const [activeTab, setActiveTab] = useState<ActiveTab>(() => {
+    try {
+      const tabParam = new URLSearchParams(window.location.search).get('tab') as ActiveTab | null;
+      const validTabs: ActiveTab[] = [
+        'infos',
+        'rencontres',
+        'adherents',
+        'enseignants',
+        'licencies',
+        'reglements',
+        'tutos',
+        'troc',
+        'partenaires',
+        'mon_espace',
+      ];
+      if (tabParam && validTabs.includes(tabParam)) {
+        return tabParam;
+      }
+    } catch {
+      // Ignorer
+    }
+    return 'rencontres';
+  });
   const [isNavDrawerOpen, setIsNavDrawerOpen] = useState<boolean>(false);
 
   // Profils d'accès (admin, bureau, prof, capitaine, adherent)
@@ -296,6 +322,46 @@ export default function App() {
   const [isRulesModalOpen, setIsRulesModalOpen] = useState(false);
   const [attestationAdherent, setAttestationAdherent] = useState<Adherent | null>(null);
   const [relanceAdherent, setRelanceAdherent] = useState<Adherent | null>(null);
+  const [isPushModalOpen, setIsPushModalOpen] = useState(false);
+
+  const verifiedAdherentNomPrenom = useMemo(() => {
+    const target = (adherentSession?.verifiedLicence || '').trim().toUpperCase().replace(/[\s\-\.]+/g, '');
+    if (!target) return undefined;
+    const targetDigits = target.replace(/\D/g, '').replace(/^0+/, '');
+    const found = adherents.find((a) => {
+      const aLic = (a.licence || '').trim().toUpperCase().replace(/[\s\-\.]+/g, '');
+      const aDigits = aLic.replace(/\D/g, '').replace(/^0+/, '');
+      return (aLic && aLic === target) || (targetDigits.length >= 4 && aDigits === targetDigits);
+    });
+    return found?.nomPrenom;
+  }, [adherentSession?.verifiedLicence, adherents]);
+
+  // Service Worker (mises à jour automatiques + Web Push VAPID)
+  const pwaUpdate = usePWAUpdate();
+  const push = usePushNotifications({
+    userRole,
+    licence: adherentSession?.verifiedLicence,
+    nomPrenom: verifiedAdherentNomPrenom,
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return;
+    const onSwMessage = (event: MessageEvent) => {
+      if (event.data?.type === 'PUSH_NOTIFICATION_CLICK' && typeof event.data.url === 'string') {
+        try {
+          const parsed = new URL(event.data.url, window.location.origin);
+          const tabParam = parsed.searchParams.get('tab') as ActiveTab | null;
+          if (tabParam) {
+            setActiveTab(tabParam);
+          }
+        } catch {
+          // Ignorer
+        }
+      }
+    };
+    navigator.serviceWorker.addEventListener('message', onSwMessage);
+    return () => navigator.serviceWorker.removeEventListener('message', onSwMessage);
+  }, []);
 
   // Authentification Google & Données_appli Direct
   const [googleUser, setGoogleUser] = useState<User | null>(null);
@@ -893,6 +959,8 @@ export default function App() {
         isStale={staleness.isStale}
         onOpenNavDrawer={() => setIsNavDrawerOpen(true)}
         isNavDrawerOpen={isNavDrawerOpen}
+        onOpenPushModal={() => setIsPushModalOpen(true)}
+        isPushSubscribed={push.isSubscribed}
       />
 
       {/* 2. CONTENU PRINCIPAL (espacement libéré en bas sans bandeau fixe mobile) */}
@@ -1419,6 +1487,43 @@ export default function App() {
         totalLicencies={licenciesActive.length}
         onRefresh={() => handleLoadFromRealFile(false)}
         isRefreshing={isLoadingFile}
+        onOpenPushModal={() => setIsPushModalOpen(true)}
+        isPushSubscribed={push.isSubscribed}
+      />
+
+      {/* 6. MODALE NOTIFICATIONS WEB PUSH & CONFIGURATION VAPID / VERCEL */}
+      <PushNotificationsModal
+        isOpen={isPushModalOpen}
+        onClose={() => setIsPushModalOpen(false)}
+        userRole={userRole}
+        licence={adherentSession?.verifiedLicence}
+        nomPrenom={verifiedAdherentNomPrenom}
+        isSupported={push.isSupported}
+        isIOSNeedsInstall={push.isIOSNeedsInstall}
+        isInsideIframe={push.isInsideIframe}
+        apiReachable={push.apiReachable}
+        permission={push.permission}
+        isSubscribed={push.isSubscribed}
+        serverConfigured={push.serverConfigured}
+        hasAdminSecret={push.hasAdminSecret}
+        isBusy={push.isBusy}
+        error={push.error}
+        onClearError={push.clearError}
+        onSubscribe={push.subscribe}
+        onUnsubscribe={push.unsubscribe}
+        onRefreshStatus={push.refreshStatus}
+        needRefresh={pwaUpdate.needRefresh}
+        isCheckingUpdate={pwaUpdate.isChecking}
+        onCheckUpdate={pwaUpdate.checkForUpdate}
+        onApplyUpdate={pwaUpdate.applyUpdate}
+        onOpenScriptModal={() => setIsScriptModalOpen(true)}
+      />
+
+      {/* 7. BANNIÈRE DISCRÈTE DE MISE À JOUR PWA */}
+      <PwaUpdateBanner
+        needRefresh={pwaUpdate.needRefresh}
+        onUpdate={() => void pwaUpdate.applyUpdate()}
+        onDismiss={pwaUpdate.dismissUpdate}
       />
 
     </div>

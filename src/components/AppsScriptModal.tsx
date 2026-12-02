@@ -121,6 +121,14 @@ function doPost(e) {
       return handleUpdateMinorParent(json);
     } else if (action === 'logoutAdherentSession') {
       return handleLogoutAdherentSession(json);
+    } else if (action === 'savePushSubscription') {
+      return createJsonResponse(handleSavePushSubscription(json));
+    } else if (action === 'deletePushSubscription') {
+      return createJsonResponse(handleDeletePushSubscription(json));
+    } else if (action === 'deletePushSubscriptions') {
+      return createJsonResponse(handleDeletePushSubscriptions(json));
+    } else if (action === 'getPushSubscriptions') {
+      return createJsonResponse(handleGetPushSubscriptions(json));
     } else {
       return createJsonResponse({ success: false, error: 'Action inconnue : ' + action });
     }
@@ -1176,6 +1184,127 @@ function handleUpdateMinorParent(payload) {
   }
 
   return createJsonResponse({ success: false, error: 'Adhérent introuvable.' });
+}
+
+function ensurePushSubscriptionsSheetPortal() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sheet = ss.getSheetByName('Push_Subscriptions');
+  if (!sheet) {
+    sheet = ss.insertSheet('Push_Subscriptions');
+    sheet.appendRow([
+      'Endpoint', 'P256dh', 'Auth', 'Licence', 'Nom_Prenom',
+      'Role', 'Topics', 'Plateforme', 'Date_Creation', 'Derniere_Activite', 'Statut'
+    ]);
+    sheet.setFrozenRows(1);
+  }
+  return sheet;
+}
+
+function handleSavePushSubscription(payload) {
+  var endpoint = String(payload.endpoint || '').trim();
+  var p256dh = String(payload.p256dh || '').trim();
+  var auth = String(payload.auth || '').trim();
+  if (!endpoint || endpoint.indexOf('https://') !== 0 || !p256dh || !auth) {
+    return { success: false, error: 'Subscription Push invalide.' };
+  }
+  var sheet = ensurePushSubscriptionsSheetPortal();
+  var rows = sheet.getDataRange().getValues();
+  var nowStr = String(payload.updatedAt || new Date().toISOString());
+  var matchRowIdx = -1;
+  for (var i = 1; i < rows.length; i++) {
+    if (String(rows[i][0] || '').trim() === endpoint) {
+      matchRowIdx = i;
+      break;
+    }
+  }
+  var createdAt = (matchRowIdx >= 1 && rows[matchRowIdx][8]) ? String(rows[matchRowIdx][8]) : nowStr;
+  var licenceVal = String(payload.licence || (matchRowIdx >= 1 ? rows[matchRowIdx][3] : '') || '').trim();
+  var nomVal = String(payload.nomPrenom || (matchRowIdx >= 1 ? rows[matchRowIdx][4] : '') || '').trim();
+  var rowArr = [
+    endpoint,
+    p256dh,
+    auth,
+    licenceVal,
+    nomVal,
+    String(payload.role || 'adherent').trim().toLowerCase(),
+    String(payload.topics || 'tous').trim().toLowerCase(),
+    String(payload.platform || '').trim(),
+    createdAt,
+    nowStr,
+    'ACTIF'
+  ];
+  if (matchRowIdx >= 1) {
+    sheet.getRange(matchRowIdx + 1, 1, 1, rowArr.length).setValues([rowArr]);
+    return { success: true, updated: true };
+  }
+  sheet.appendRow(rowArr);
+  return { success: true, created: true };
+}
+
+function handleDeletePushSubscription(payload) {
+  var endpoint = String(payload.endpoint || '').trim();
+  if (!endpoint) return { success: false, error: 'Endpoint manquant.' };
+  return handleDeletePushSubscriptions({ endpoints: [endpoint] });
+}
+
+function handleDeletePushSubscriptions(payload) {
+  var endpoints = Array.isArray(payload.endpoints) ? payload.endpoints : [];
+  if (endpoints.length === 0) return { success: true, deleted: 0 };
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sheet = ss.getSheetByName('Push_Subscriptions');
+  if (!sheet) return { success: true, deleted: 0 };
+  var targetMap = {};
+  for (var i = 0; i < endpoints.length; i++) {
+    var ep = String(endpoints[i] || '').trim();
+    if (ep) targetMap[ep] = true;
+  }
+  var rows = sheet.getDataRange().getValues();
+  var deleted = 0;
+  for (var r = rows.length - 1; r >= 1; r--) {
+    var rowEp = String(rows[r][0] || '').trim();
+    if (rowEp && targetMap[rowEp]) {
+      sheet.deleteRow(r + 1);
+      deleted++;
+    }
+  }
+  return { success: true, deleted: deleted };
+}
+
+function handleGetPushSubscriptions(payload) {
+  try {
+    var props = PropertiesService.getScriptProperties();
+    var expectedSecret = props.getProperty('PUSH_API_SECRET');
+    if (expectedSecret && String(payload.secret || '').trim() !== String(expectedSecret).trim()) {
+      return { success: false, error: 'Non autorisé.' };
+    }
+  } catch (e) {}
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sheet = ss.getSheetByName('Push_Subscriptions');
+  if (!sheet) return { success: true, subscriptions: [] };
+  var rows = sheet.getDataRange().getValues();
+  var subscriptions = [];
+  for (var i = 1; i < rows.length; i++) {
+    var row = rows[i];
+    var endpoint = String(row[0] || '').trim();
+    var p256dh = String(row[1] || '').trim();
+    var auth = String(row[2] || '').trim();
+    var statut = String(row[10] || 'ACTIF').trim().toUpperCase();
+    if (!endpoint || !p256dh || !auth || statut === 'INACTIF') continue;
+    subscriptions.push({
+      endpoint: endpoint,
+      p256dh: p256dh,
+      auth: auth,
+      licence: String(row[3] || '').trim(),
+      nomPrenom: String(row[4] || '').trim(),
+      role: String(row[5] || 'adherent').trim().toLowerCase(),
+      topics: String(row[6] || 'tous').trim().toLowerCase(),
+      platform: String(row[7] || '').trim(),
+      createdAt: String(row[8] || '').trim(),
+      updatedAt: String(row[9] || '').trim(),
+      statut: statut
+    });
+  }
+  return { success: true, subscriptions: subscriptions };
 }`;
 
   const handleCopy = (content: string) => {

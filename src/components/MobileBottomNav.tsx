@@ -15,6 +15,7 @@ import {
   Calendar,
   Download,
   Share,
+  Bell,
 } from 'lucide-react';
 import { ActiveTab, UserRole } from '../types/tennis';
 import { usePWAInstall } from '../hooks/usePWAInstall';
@@ -29,6 +30,8 @@ interface MobileBottomNavProps {
   totalLicencies: number;
   onRefresh?: () => void;
   isRefreshing?: boolean;
+  onOpenPushModal?: () => void;
+  isPushSubscribed?: boolean;
 }
 
 export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
@@ -41,6 +44,8 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
   totalLicencies,
   onRefresh,
   isRefreshing = false,
+  onOpenPushModal,
+  isPushSubscribed = false,
 }) => {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const [showIOSGuide, setShowIOSGuide] = useState(false);
@@ -199,6 +204,26 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
                   >
                     <Download className="w-3.5 h-3.5" />
                     <span>Raccourci iOS</span>
+                  </button>
+                )}
+
+                {onOpenPushModal && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenPushModal();
+                    }}
+                    aria-label="Notifications et mises à jour"
+                    title="Notifications club & mises à jour"
+                    className={`min-h-[40px] px-2.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap ${
+                      isPushSubscribed
+                        ? 'bg-emerald-500/20 hover:bg-emerald-500/30 border-emerald-500/40 text-emerald-300'
+                        : 'bg-zinc-800/90 hover:bg-zinc-700 border-zinc-700 text-zinc-200'
+                    }`}
+                  >
+                    <Bell className={`w-3.5 h-3.5 ${isPushSubscribed ? 'text-emerald-400' : 'text-orange-400'}`} />
+                    <span className="hidden sm:inline">Alertes</span>
                   </button>
                 )}
 

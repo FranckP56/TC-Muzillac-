@@ -26,6 +26,7 @@ import {
   Handshake,
   MessageSquare,
   Menu,
+  Bell,
 } from 'lucide-react';
 import { ActiveTab, UserRole } from '../types/tennis';
 import { UnlockRoleModal } from './UnlockRoleModal';
@@ -58,6 +59,8 @@ interface HeaderProps {
   isStale?: boolean;
   onOpenNavDrawer?: () => void;
   isNavDrawerOpen?: boolean;
+  onOpenPushModal?: () => void;
+  isPushSubscribed?: boolean;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -80,6 +83,8 @@ export const Header: React.FC<HeaderProps> = ({
   isStale = false,
   onOpenNavDrawer,
   isNavDrawerOpen = false,
+  onOpenPushModal,
+  isPushSubscribed = false,
 }) => {
   const [isRoleDropdownOpen, setIsRoleDropdownOpen] = useState(false);
   const [isAdminSettingsOpen, setIsAdminSettingsOpen] = useState(false);
@@ -258,6 +263,32 @@ export const Header: React.FC<HeaderProps> = ({
               <MessageSquare className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
               <span className="hidden sm:inline">Poser une question</span>
             </a>
+
+            {onOpenPushModal && (
+              <button
+                type="button"
+                onClick={onOpenPushModal}
+                aria-label="Notifications et mises à jour"
+                title={
+                  isPushSubscribed
+                    ? 'Notifications activées sur cet appareil'
+                    : 'Activer les notifications club & alertes matchs'
+                }
+                className={`relative min-h-[40px] px-2.5 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition shadow-sm cursor-pointer whitespace-nowrap ${
+                  isPushSubscribed
+                    ? 'bg-emerald-500/15 hover:bg-emerald-500/25 border-emerald-500/40 text-emerald-300'
+                    : 'bg-zinc-800/80 hover:bg-zinc-800 border-zinc-700 text-zinc-300 hover:text-white'
+                }`}
+              >
+                <Bell className={`w-3.5 h-3.5 shrink-0 ${isPushSubscribed ? 'text-emerald-400' : 'text-orange-400'}`} />
+                {isPushSubscribed && (
+                  <span
+                    className="w-2 h-2 rounded-full bg-emerald-400 shrink-0"
+                    aria-hidden="true"
+                  />
+                )}
+              </button>
+            )}
 
             {onRefreshFromFile && (
               <button

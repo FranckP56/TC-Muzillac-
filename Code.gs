@@ -21,6 +21,7 @@ const SHEET_GOSPORT = 'Partenaire_GOSport';
 const SHEET_EVENEMENTS = 'Evenements_Club';
 const SHEET_COURS_GROUPES = 'Cours_Groupes';
 const SHEET_DATES_CALENDRIER = 'DatesCalendrier';
+const SHEET_PUSH_SUBSCRIPTIONS = 'Push_Subscriptions';
 
 /**
  * Normalisation des numéros de téléphone au format officiel français (10 chiffres, 0 initial)
@@ -84,6 +85,14 @@ function doPost(e) {
       result = updateMinorParent(payload);
     } else if (action === 'logoutAdherentSession') {
       result = logoutAdherentSession(payload);
+    } else if (action === 'savePushSubscription') {
+      result = savePushSubscription(payload);
+    } else if (action === 'deletePushSubscription') {
+      result = deletePushSubscription(payload);
+    } else if (action === 'deletePushSubscriptions') {
+      result = deletePushSubscriptions(payload);
+    } else if (action === 'getPushSubscriptions') {
+      result = getPushSubscriptions(payload);
     } else {
       result = { success: false, error: 'Action inconnue : ' + action };
     }
@@ -1804,3 +1813,153 @@ function deleteCoursGroupe(payload) {
   }
   return { success: false, error: "Groupe de cours introuvable." };
 }
+
+/**
+ * =========================================================================
+ * MODULE NOTIFICATIONS WEB PUSH (Onglet : Push_Subscriptions)
+ * =========================================================================
+ */
+function ensurePushSubscriptionsSheet() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sheet = ss.getSheetByName(SHEET_PUSH_SUBSCRIPTIONS);
+  if (!sheet) {
+    sheet = ss.insertSheet(SHEET_PUSH_SUBSCRIPTIONS);
+    sheet.appendRow([
+      "Endpoint",
+      "P256dh",
+      "Auth",
+      "Licence",
+      "Nom_Prenom",
+      "Role",
+      "Topics",
+      "Plateforme",
+      "Date_Creation",
+      "Derniere_Activite",
+      "Statut"
+    ]);
+    sheet.setFrozenRows(1);
+  }
+  return sheet;
+}
+
+function savePushSubscription(payload) {
+  const endpoint = String(payload.endpoint || '').trim();
+  const p256dh = String(payload.p256dh || '').trim();
+  const auth = String(payload.auth || '').trim();
+  if (!endpoint || endpoint.indexOf('https://') !== 0 || !p256dh || !auth) {
+    return { success: false, error: 'Subscription Push invalide.' };
+  }
+
+  const sheet = ensurePushSubscriptionsSheet();
+  const rows = sheet.getDataRange().getValues();
+  const nowStr = String(payload.updatedAt || new Date().toISOString());
+
+  let matchRowIdx = -1;
+  for (let i = 1; i < rows.length; i++) {
+    if (String(rows[i][0] || '').trim() === endpoint) {
+      matchRowIdx = i;
+      break;
+    }
+  }
+
+  const createdAt = matchRowIdx >= 1 && rows[matchRowIdx][8]
+    ? String(rows[matchRowIdx][8])
+    : nowStr;
+  const licenceVal = String(payload.licence || (matchRowIdx >= 1 ? rows[matchRowIdx][3] : '') || '').trim();
+  const nomVal = String(payload.nomPrenom || (matchRowIdx >= 1 ? rows[matchRowIdx][4] : '') || '').trim();
+
+  const rowArr = [
+    safeCellValue(endpoint),
+    safeCellValue(p256dh),
+    safeCellValue(auth),
+    safeCellValue(licenceVal),
+    safeCellValue(nomVal),
+    safeCellValue(String(payload.role || 'adherent').trim().toLowerCase()),
+    safeCellValue(String(payload.topics || 'tous').trim().toLowerCase()),
+    safeCellValue(String(payload.platform || '').trim()),
+    safeCellValue(createdAt),
+    safeCellValue(nowStr),
+    'ACTIF'
+  ];
+
+  if (matchRowIdx >= 1) {
+    sheet.getRange(matchRowIdx + 1, 1, 1, rowArr.length).setValues([rowArr]);
+    return { success: true, updated: true };
+  }
+
+  sheet.appendRow(rowArr);
+  return { success: true, created: true };
+}
+
+function deletePushSubscription(payload) {
+  const endpoint = String(payload.endpoint || '').trim();
+  if (!endpoint) return { success: false, error: 'Endpoint manquant.' };
+  return deletePushSubscriptions({ endpoints: [endpoint] });
+}
+
+function deletePushSubscriptions(payload) {
+  const endpoints = Array.isArray(payload.endpoints) ? payload.endpoints : [];
+  if (endpoints.length === 0) return { success: true, deleted: 0 };
+
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sheet = ss.getSheetByName(SHEET_PUSH_SUBSCRIPTIONS);
+  if (!sheet) return { success: true, deleted: 0 };
+
+  const targetMap = {};
+  for (let i = 0; i < endpoints.length; i++) {
+    const ep = String(endpoints[i] || '').trim();
+    if (ep) targetMap[ep] = true;
+  }
+
+  const rows = sheet.getDataRange().getValues();
+  let deleted = 0;
+  for (let r = rows.length - 1; r >= 1; r--) {
+    const rowEp = String(rows[r][0] || '').trim();
+    if (rowEp && targetMap[rowEp]) {
+      sheet.deleteRow(r + 1);
+      deleted++;
+    }
+  }
+  return { success: true, deleted: deleted };
+}
+
+function getPushSubscriptions(payload) {
+  // Optionnel : si PUSH_API_SECRET est défini dans ScriptProperties, vérifier le secret envoyé par Vercel
+  try {
+    const props = PropertiesService.getScriptProperties();
+    const expectedSecret = props.getProperty('PUSH_API_SECRET');
+    if (expectedSecret && String(payload.secret || '').trim() !== String(expectedSecret).trim()) {
+      return { success: false, error: 'Non autorisé (secret Push_Subscriptions invalide).' };
+    }
+  } catch (e) {}
+
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sheet = ss.getSheetByName(SHEET_PUSH_SUBSCRIPTIONS);
+  if (!sheet) return { success: true, subscriptions: [] };
+
+  const rows = sheet.getDataRange().getValues();
+  const subscriptions = [];
+  for (let i = 1; i < rows.length; i++) {
+    const row = rows[i];
+    const endpoint = String(row[0] || '').trim();
+    const p256dh = String(row[1] || '').trim();
+    const auth = String(row[2] || '').trim();
+    const statut = String(row[10] || 'ACTIF').trim().toUpperCase();
+    if (!endpoint || !p256dh || !auth || statut === 'INACTIF') continue;
+    subscriptions.push({
+      endpoint: endpoint,
+      p256dh: p256dh,
+      auth: auth,
+      licence: String(row[3] || '').trim(),
+      nomPrenom: String(row[4] || '').trim(),
+      role: String(row[5] || 'adherent').trim().toLowerCase(),
+      topics: String(row[6] || 'tous').trim().toLowerCase(),
+      platform: String(row[7] || '').trim(),
+      createdAt: String(row[8] || '').trim(),
+      updatedAt: String(row[9] || '').trim(),
+      statut: statut
+    });
+  }
+  return { success: true, subscriptions: subscriptions };
+}
+
