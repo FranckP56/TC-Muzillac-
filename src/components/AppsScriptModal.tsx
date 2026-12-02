@@ -1275,7 +1275,7 @@ function handleGetPushSubscriptions(payload) {
     var props = PropertiesService.getScriptProperties();
     var expectedSecret = props.getProperty('PUSH_API_SECRET');
     if (expectedSecret && String(payload.secret || '').trim() !== String(expectedSecret).trim()) {
-      return { success: false, error: 'Non autorisé.' };
+      return { success: false, error: 'Non autorisé dans Google Apps Script (PUSH_API_SECRET ne correspond pas à PUSH_ADMIN_SECRET).' };
     }
   } catch (e) {}
   var ss = SpreadsheetApp.getActiveSpreadsheet();

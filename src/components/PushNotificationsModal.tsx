@@ -169,7 +169,7 @@ export const PushNotificationsModal: React.FC<PushNotificationsModalProps> = ({
       const res = await fetch('/api/push-send', {
         method: 'GET',
         headers: {
-          Authorization: `Bearer ${adminSecret.trim()}`,
+          'X-Push-Secret': adminSecret.trim(),
         },
         cache: 'no-store',
       });
@@ -221,7 +221,7 @@ export const PushNotificationsModal: React.FC<PushNotificationsModalProps> = ({
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${adminSecret.trim()}`,
+          'X-Push-Secret': adminSecret.trim(),
         },
         body: JSON.stringify({
           title: title.trim(),
@@ -259,7 +259,7 @@ export const PushNotificationsModal: React.FC<PushNotificationsModalProps> = ({
     try {
       const headers: Record<string, string> = {};
       if (adminSecret.trim()) {
-        headers.Authorization = `Bearer ${adminSecret.trim()}`;
+        headers['X-Push-Secret'] = adminSecret.trim();
       }
       const res = await fetch('/api/push-vapid-generate', {
         method: 'POST',
