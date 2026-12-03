@@ -87,7 +87,7 @@ export const EditClubInfoModal: React.FC<EditClubInfoModalProps> = ({
     badgeAccesMessage: clubInfo.badgeAccesMessage || 'Accès par clé électronique (personnelle ou boîte à clé)',
     ouvertureCourtsMessage: clubInfo.ouvertureCourtsMessage || 'Courts ouverts 7j/7',
     badgeAccesVisible: clubInfo.badgeAccesVisible !== false,
-    modalitesPaiement: clubInfo.modalitesPaiement || "Paiement échelonné possible par chèque et par CB via HelloAsso (directement sur Ten'Up avec le montant dans votre panier). Chèques vacances ANCV et Pass'Sport acceptés.",
+    modalitesPaiement: clubInfo.modalitesPaiement || "Paiement échelonné possible par chèque et par CB via HelloAsso (depuis votre panier sur votre compte Ten'Up pour régler cotisation et licence FFT). Chèques vacances ANCV et Pass'Sport acceptés.",
   }));
 
   // Synchronisation et assainissement automatique à l'ouverture du modal
@@ -113,7 +113,11 @@ export const EditClubInfoModal: React.FC<EditClubInfoModalProps> = ({
         badgeAccesMessage: clubInfo.badgeAccesMessage || 'Accès par clé électronique (personnelle ou boîte à clé)',
         ouvertureCourtsMessage: clubInfo.ouvertureCourtsMessage || 'Courts ouverts 7j/7',
         badgeAccesVisible: clubInfo.badgeAccesVisible !== false,
-        modalitesPaiement: clubInfo.modalitesPaiement || "Paiement échelonné possible par chèque et par CB via HelloAsso (directement sur Ten'Up avec le montant dans votre panier). Chèques vacances ANCV et Pass'Sport acceptés.",
+        modalitesPaiement: clubInfo.modalitesPaiement || "Paiement échelonné possible par chèque et par CB via HelloAsso (depuis votre panier sur votre compte Ten'Up pour régler cotisation et licence FFT). Chèques vacances ANCV et Pass'Sport acceptés.",
+        helloAssoUrl:
+          !clubInfo.helloAssoUrl || clubInfo.helloAssoUrl.includes('associations/tennis-club-muzillac')
+            ? 'https://www.helloasso.com/associations/muzillac-tennis-club'
+            : clubInfo.helloAssoUrl,
       });
     }
   }, [isOpen, clubInfo]);
@@ -1387,13 +1391,13 @@ export const EditClubInfoModal: React.FC<EditClubInfoModalProps> = ({
 
                 <div>
                   <label className="text-[10px] text-zinc-400 block mb-1">
-                    Texte des facilités de paiement (Chèques, CB HelloAsso, échelonnement...) *
+                    Texte des facilités de paiement (Chèques, CB Ten&apos;Up / HelloAsso, échelonnement...) *
                   </label>
                   <textarea
                     rows={2}
                     value={formData.modalitesPaiement || ''}
                     onChange={(e) => setFormData({ ...formData, modalitesPaiement: e.target.value })}
-                    placeholder="Ex: Paiement échelonné possible par chèque et par CB via HelloAsso. Chèques vacances ANCV et Pass'Sport acceptés."
+                    placeholder="Ex: Paiement échelonné possible par chèque et par CB via HelloAsso (depuis votre panier sur votre compte Ten'Up). Chèques vacances ANCV et Pass'Sport acceptés."
                     className="w-full px-3 py-2 rounded-xl bg-[#171b23] border border-zinc-700 text-white text-xs focus:border-[#FF6D00] outline-none resize-none"
                   />
                 </div>
@@ -1401,14 +1405,14 @@ export const EditClubInfoModal: React.FC<EditClubInfoModalProps> = ({
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
                   <div>
                     <label className="text-[10px] text-zinc-400 block mb-1">
-                      Lien direct HelloAsso du club (optionnel)
+                      Page de présentation HelloAsso du club (optionnel)
                     </label>
                     <div className="flex items-center gap-2">
                       <input
                         type="url"
                         value={formData.helloAssoUrl || ''}
                         onChange={(e) => setFormData({ ...formData, helloAssoUrl: e.target.value })}
-                        placeholder="https://www.helloasso.com/associations/tennis-club-muzillac"
+                        placeholder="https://www.helloasso.com/associations/muzillac-tennis-club"
                         className="flex-1 px-3 py-2 rounded-xl bg-[#171b23] border border-zinc-700 text-white text-xs focus:border-[#FF6D00] outline-none"
                       />
                       {formData.helloAssoUrl && (
@@ -1417,7 +1421,7 @@ export const EditClubInfoModal: React.FC<EditClubInfoModalProps> = ({
                           target="_blank"
                           rel="noreferrer"
                           className="p-2 rounded-xl bg-emerald-500/15 text-emerald-400 hover:bg-emerald-500/25 transition shrink-0"
-                          title="Ouvrir le lien HelloAsso"
+                          title="Ouvrir la page HelloAsso du club"
                         >
                           <ExternalLink className="w-3.5 h-3.5" />
                         </a>
@@ -1430,12 +1434,12 @@ export const EditClubInfoModal: React.FC<EditClubInfoModalProps> = ({
                       type="button"
                       onClick={() => setFormData(prev => ({
                         ...prev,
-                        modalitesPaiement: "Paiement échelonné possible par chèque et par CB via HelloAsso. Chèques vacances ANCV et Pass'Sport acceptés.",
-                        helloAssoUrl: prev.helloAssoUrl || "https://www.helloasso.com/associations/tennis-club-muzillac"
+                        modalitesPaiement: "Paiement échelonné possible par chèque et par CB via HelloAsso (depuis votre panier sur votre compte Ten'Up pour régler cotisation et licence FFT). Chèques vacances ANCV et Pass'Sport acceptés.",
+                        helloAssoUrl: "https://www.helloasso.com/associations/muzillac-tennis-club"
                       }))}
                       className="w-full py-2 px-3 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-[11px] font-semibold transition cursor-pointer"
                     >
-                      Restaurer formule standard (Chèque + HelloAsso)
+                      Restaurer formule standard (Chèque + Ten&apos;Up/HelloAsso)
                     </button>
                   </div>
                 </div>

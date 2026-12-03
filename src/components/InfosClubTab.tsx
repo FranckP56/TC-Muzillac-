@@ -675,7 +675,7 @@ export const InfosClubTab: React.FC<InfosClubTabProps> = ({
             <div className="flex items-start gap-2">
               <CreditCard className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
               <p className="text-xs text-zinc-300 leading-relaxed font-medium">
-                {clubInfo.modalitesPaiement || "Paiement échelonné possible par chèque et par CB via HelloAsso (directement sur Ten'Up avec le montant dans votre panier). Chèques vacances ANCV et Pass'Sport acceptés."}
+                {clubInfo.modalitesPaiement || "Paiement échelonné possible par chèque et par CB via HelloAsso (depuis votre panier sur votre compte Ten'Up pour régler cotisation et licence FFT). Chèques vacances ANCV et Pass'Sport acceptés."}
               </p>
             </div>
           </div>

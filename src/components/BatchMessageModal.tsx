@@ -75,7 +75,8 @@ Nous vous remercions de bien vouloir régulariser ce montant selon votre convena
 - Par chèque à l'ordre du "Tennis Club de Muzillac" déposé dans la boîte aux lettres du club-house
 - En espèces lors des permanences (mercredi après-midi & samedi matin)
 - Par virement bancaire sur le compte du TCM${clubInfo.ribIban ? ` (IBAN : ${clubInfo.ribIban})` : ''}
-${clubInfo.helloAssoUrl ? `- En ligne par carte bancaire via notre page HelloAsso : ${clubInfo.helloAssoUrl}\n` : ''}
+- En ligne par carte bancaire : connectez-vous à votre compte Ten'Up (https://tenup.fft.fr), récupérez le montant à payer dans votre panier puis basculez depuis Ten'Up vers HelloAsso pour régler votre panier Ten'Up et votre licence FFT.
+${clubInfo.helloAssoUrl ? `(Page de présentation du club sur HelloAsso : ${clubInfo.helloAssoUrl})\n` : ''}
 Si vous avez déjà effectué votre paiement ces derniers jours, nous vous remercions de ne pas tenir compte de cette relance.
 
 Restant à votre disposition pour toute question,

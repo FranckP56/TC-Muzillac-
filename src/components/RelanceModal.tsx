@@ -45,7 +45,8 @@ Nous vous remercions de bien vouloir régulariser ce montant selon votre convena
 - Par chèque à l'ordre du "Tennis Club de Muzillac" déposé dans la boîte aux lettres du club-house
 - En espèces lors des permanences (mercredi après-midi & samedi matin)
 - Par virement bancaire sur le compte du TCM${clubInfo.ribIban ? ` (IBAN : ${clubInfo.ribIban})` : ''}
-${clubInfo.helloAssoUrl ? `- En ligne par carte bancaire via notre page HelloAsso : ${clubInfo.helloAssoUrl}\n` : ''}
+- En ligne par carte bancaire : connectez-vous à votre compte Ten'Up (https://tenup.fft.fr), récupérez le montant à payer dans votre panier puis basculez depuis Ten'Up vers HelloAsso pour régler votre panier Ten'Up et votre licence FFT.
+${clubInfo.helloAssoUrl ? `(Page de présentation du club sur HelloAsso : ${clubInfo.helloAssoUrl})\n` : ''}
 Si vous avez déjà effectué votre paiement ces derniers jours, nous vous remercions de ne pas tenir compte de cette relance.
 
 Restant à votre disposition pour toute question,
@@ -154,19 +155,30 @@ ${clubInfo.adresse || 'Complexe du Clos des Moines, Rue du Stade'}, ${clubInfo.c
               <span>Rappel modalités club TCM :</span>
             </div>
             <p className="text-[11px]">
-              Chèques à l'ordre de <strong>Muzillac Tennis Club</strong>. Chèques vacances ANCV et Pass'Sport acceptés.
+              Chèques à l'ordre de <strong>Muzillac Tennis Club</strong>. Chèques vacances ANCV et Pass'Sport acceptés. Pour payer par CB via HelloAsso, passez par votre panier sur Ten'Up.
             </p>
-            {clubInfo.helloAssoUrl && (
+            <div className="flex flex-wrap items-center gap-3 pt-0.5">
               <a
-                href={clubInfo.helloAssoUrl}
+                href="https://tenup.fft.fr"
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-1 text-[11px] text-orange-400 hover:text-orange-300 font-semibold underline"
               >
-                <span>Lien de paiement HelloAsso</span>
+                <span>Compte Ten'Up (panier → HelloAsso)</span>
                 <ExternalLink className="w-3 h-3" />
               </a>
-            )}
+              {clubInfo.helloAssoUrl && (
+                <a
+                  href={clubInfo.helloAssoUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 text-[11px] text-zinc-300 hover:text-white font-semibold underline"
+                >
+                  <span>Page club HelloAsso</span>
+                  <ExternalLink className="w-3 h-3" />
+                </a>
+              )}
+            </div>
           </div>
         </div>
 

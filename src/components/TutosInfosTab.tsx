@@ -170,7 +170,7 @@ export const TutosInfosTab: React.FC<TutosInfosTabProps> = ({
         id: 'paiement',
         categorie: "Adhésions & Cotisations",
         titre: "Régler son adhésion ou ses cours",
-        sousTitre: "HelloAsso, chèques échelonnés, Pass'Sport et chèques vacances ANCV.",
+        sousTitre: "Ten'Up + HelloAsso, chèques échelonnés, Pass'Sport et chèques vacances ANCV.",
         dureeEstimee: "4 étapes · 3 min",
         image: imgPayment,
         imageAlt: "Illustration modalités de paiement adhésion",
@@ -181,9 +181,9 @@ export const TutosInfosTab: React.FC<TutosInfosTabProps> = ({
         etapes: [
           {
             num: '01',
-            titre: "Paiement en ligne sécurisé via HelloAsso",
-            detail: "Le règlement par carte bancaire (comptant ou en plusieurs échéances selon la formule) s'effectue directement depuis la page HelloAsso officielle du club.",
-            conseil: "Lors du récapitulatif HelloAsso, le don volontaire à la plateforme est facultatif et modifiable avant validation.",
+            titre: "Paiement en ligne via Ten'Up et HelloAsso",
+            detail: "Connectez-vous à votre compte Ten'Up (tenup.fft.fr), récupérez le montant à régler dans votre panier, puis basculez depuis Ten'Up vers HelloAsso pour payer votre panier et votre licence FFT par carte bancaire.",
+            conseil: "La page HelloAsso du club (helloasso.com/associations/muzillac-tennis-club) est une page de présentation : le règlement en ligne passe bien par votre panier Ten'Up.",
           },
           {
             num: '02',
@@ -201,8 +201,8 @@ export const TutosInfosTab: React.FC<TutosInfosTabProps> = ({
             detail: "Une fois connecté à votre « Espace Adhérent », vous pouvez télécharger directement votre attestation de paiement au format PDF dès que votre cotisation est réglée (ou la demander au bureau / à votre enseignant).",
           },
         ],
-        ctaLabel: clubInfo.helloAssoUrl ? "Accéder à HelloAsso" : undefined,
-        ctaHref: clubInfo.helloAssoUrl || undefined,
+        ctaLabel: "Ouvrir mon compte Ten'Up",
+        ctaHref: "https://tenup.fft.fr",
         secondaryCtaLabel: onNavigateToMonEspace ? "Ouvrir Mon Espace" : undefined,
         onSecondaryCtaClick: onNavigateToMonEspace,
       },

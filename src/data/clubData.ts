@@ -85,8 +85,8 @@ export const INITIAL_CLUB_INFO: ClubInfo = {
   badgeAccesMessage: 'Accès par clé électronique (personnelle ou boîte à clé)',
   ouvertureCourtsMessage: 'Courts ouverts 7j/7',
   badgeAccesVisible: true,
-  modalitesPaiement: "Paiement échelonné possible par chèque et par CB via HelloAsso. Chèques vacances ANCV et Pass'Sport acceptés.",
-  helloAssoUrl: "https://www.helloasso.com/associations/tennis-club-muzillac",
+  modalitesPaiement: "Paiement échelonné possible par chèque et par CB via HelloAsso (depuis votre panier sur votre compte Ten'Up pour régler cotisation et licence FFT). Chèques vacances ANCV et Pass'Sport acceptés.",
+  helloAssoUrl: "https://www.helloasso.com/associations/muzillac-tennis-club",
   rna: 'W563001859',
   siret: '439 123 456 00012',
 };

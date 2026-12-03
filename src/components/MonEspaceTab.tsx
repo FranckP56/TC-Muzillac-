@@ -1150,7 +1150,11 @@ export const MonEspaceTab: React.FC<MonEspaceTabProps> = ({
                 </p>
                 <p>
                   {clubInfo.modalitesPaiement ||
-                    "Paiement possible par CB via HelloAsso, chèque, virement, chèques vacances ANCV ou Pass'Sport."}
+                    "Paiement possible par CB via HelloAsso (depuis votre panier sur votre compte Ten'Up), chèque, virement, chèques vacances ANCV ou Pass'Sport."}
+                </p>
+                <p className="text-[11px] text-amber-200/90 leading-relaxed">
+                  <strong>Paiement en ligne par CB :</strong> connectez-vous à votre compte{' '}
+                  <strong>Ten&apos;Up</strong>, ouvrez votre <strong>panier</strong> pour retrouver le montant à régler, puis basculez depuis Ten&apos;Up vers <strong>HelloAsso</strong> pour payer votre panier et votre licence FFT.
                 </p>
                 {clubInfo.tresorier && (
                   <p className="text-zinc-400">
@@ -1161,15 +1165,24 @@ export const MonEspaceTab: React.FC<MonEspaceTabProps> = ({
               </div>
 
               <div className="flex flex-wrap gap-3">
+                <a
+                  href="https://tenup.fft.fr"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="min-h-[44px] px-5 rounded-2xl bg-[#FF6D00] hover:brightness-110 text-white text-xs font-black inline-flex items-center gap-2 transition"
+                >
+                  <span>Payer via mon panier Ten&apos;Up</span>
+                  <ExternalLink className="w-4 h-4" />
+                </a>
                 {clubInfo.helloAssoUrl && (
                   <a
                     href={clubInfo.helloAssoUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="min-h-[44px] px-5 rounded-2xl bg-[#FF6D00] hover:brightness-110 text-white text-xs font-black inline-flex items-center gap-2 transition"
+                    className="min-h-[44px] px-4 rounded-2xl bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-bold inline-flex items-center gap-2 transition"
                   >
-                    <span>Régler en ligne sur HelloAsso</span>
-                    <ExternalLink className="w-4 h-4" />
+                    <span>Page club HelloAsso</span>
+                    <ExternalLink className="w-3.5 h-3.5" />
                   </a>
                 )}
                 <a

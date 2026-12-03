@@ -78,11 +78,15 @@ import { formatFrenchPhoneNumber } from './utils/phoneUtils';
 const sanitizeLoadedTarifs = (info: ClubInfo): ClubInfo => {
   if (!info) return info;
   const fixedInfo = { ...info };
-  if (!fixedInfo.modalitesPaiement || !fixedInfo.modalitesPaiement.includes('HelloAsso')) {
-    fixedInfo.modalitesPaiement = "Paiement échelonné possible par chèque et par CB via HelloAsso. Chèques vacances ANCV et Pass'Sport acceptés.";
+  if (
+    !fixedInfo.modalitesPaiement ||
+    !fixedInfo.modalitesPaiement.includes('HelloAsso') ||
+    fixedInfo.modalitesPaiement === "Paiement échelonné possible par chèque et par CB via HelloAsso. Chèques vacances ANCV et Pass'Sport acceptés."
+  ) {
+    fixedInfo.modalitesPaiement = "Paiement échelonné possible par chèque et par CB via HelloAsso (depuis votre panier sur votre compte Ten'Up pour régler cotisation et licence FFT). Chèques vacances ANCV et Pass'Sport acceptés.";
   }
-  if (!fixedInfo.helloAssoUrl) {
-    fixedInfo.helloAssoUrl = "https://www.helloasso.com/associations/tennis-club-muzillac";
+  if (!fixedInfo.helloAssoUrl || fixedInfo.helloAssoUrl.includes('associations/tennis-club-muzillac')) {
+    fixedInfo.helloAssoUrl = "https://www.helloasso.com/associations/muzillac-tennis-club";
   }
   if (fixedInfo.tarifs && Array.isArray(fixedInfo.tarifs)) {
     const fixedTarifs: ClubTarif[] = fixedInfo.tarifs.map((t: ClubTarif) => {
