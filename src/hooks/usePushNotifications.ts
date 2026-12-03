@@ -42,6 +42,31 @@ async function safeParseJsonResponse(res: Response): Promise<any> {
   }
 }
 
+async function ensureServiceWorkerReady(timeoutMs = 8000): Promise<ServiceWorkerRegistration> {
+  if (!('serviceWorker' in navigator)) {
+    throw new Error('Service Worker non supporté par ce navigateur.');
+  }
+
+  let existing = await navigator.serviceWorker.getRegistration('/');
+  if (!existing) {
+    existing = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+  }
+
+  const readyPromise = navigator.serviceWorker.ready;
+  let timerId: number | undefined;
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timerId = window.setTimeout(() => {
+      reject(new Error('Le Service Worker met trop de temps à démarrer. Rechargez la page puis réessayez.'));
+    }, timeoutMs);
+  });
+
+  try {
+    return await Promise.race([readyPromise, timeoutPromise]);
+  } finally {
+    if (timerId !== undefined) window.clearTimeout(timerId);
+  }
+}
+
 export interface UsePushNotificationsOptions {
   userRole: UserRole;
   licence?: string;
@@ -110,10 +135,16 @@ export function usePushNotifications({
 
     if (hasApis) {
       try {
-        const reg = await navigator.serviceWorker.ready;
-        const sub = await reg.pushManager.getSubscription();
-        setIsSubscribed(Boolean(sub));
-        setCurrentEndpoint(sub ? sub.endpoint : null);
+        const existing = await navigator.serviceWorker.getRegistration('/');
+        if (existing) {
+          const reg = await ensureServiceWorkerReady(4000);
+          const sub = await reg.pushManager.getSubscription();
+          setIsSubscribed(Boolean(sub));
+          setCurrentEndpoint(sub ? sub.endpoint : null);
+        } else {
+          setIsSubscribed(false);
+          setCurrentEndpoint(null);
+        }
       } catch {
         setIsSubscribed(false);
         setCurrentEndpoint(null);
@@ -131,7 +162,7 @@ export function usePushNotifications({
     let cancelled = false;
     (async () => {
       try {
-        const reg = await navigator.serviceWorker.ready;
+        const reg = await ensureServiceWorkerReady(4000);
         const sub = await reg.pushManager.getSubscription();
         if (!sub || cancelled) return;
         await fetch('/api/push-subscribe', {
@@ -189,7 +220,7 @@ export function usePushNotifications({
           return false;
         }
 
-        const reg = await navigator.serviceWorker.ready;
+        const reg = await ensureServiceWorkerReady(8000);
         let sub = await reg.pushManager.getSubscription();
         if (!sub) {
           const appServerKey = urlBase64ToUint8Array(publicKey);
@@ -236,7 +267,7 @@ export function usePushNotifications({
 
     setIsBusy(true);
     try {
-      const reg = await navigator.serviceWorker.ready;
+      const reg = await ensureServiceWorkerReady(6000);
       const sub = await reg.pushManager.getSubscription();
       const endpoint = sub?.endpoint || currentEndpoint;
 

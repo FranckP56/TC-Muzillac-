@@ -327,6 +327,56 @@ async function createApp() {
   const httpServer = http.createServer(app);
 
   if (isDev) {
+    // En mode dev, servir /sw.js et /manifest.webmanifest sans passer par les hooks HMR de vite-plugin-pwa
+    // (évite SendBeforeConnectError lorsque DISABLE_HMR=true ou avant connexion WebSocket).
+    app.get('/sw.js', async (_req: Request, res: Response) => {
+      try {
+        const esbuild = await import('esbuild');
+        const result = await esbuild.build({
+          entryPoints: [path.resolve(__dirname, 'src/sw.ts')],
+          bundle: true,
+          write: false,
+          format: 'iife',
+          platform: 'browser',
+          target: 'es2020',
+          define: {
+            'process.env.NODE_ENV': '"development"',
+          },
+        });
+        const code = result.outputFiles?.[0]?.text || '';
+        res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+        res.setHeader('Service-Worker-Allowed', '/');
+        res.send(code);
+      } catch (err: any) {
+        res.status(500).type('text/plain').send(err?.message || 'SW dev build error');
+      }
+    });
+
+    app.get('/manifest.webmanifest', (_req: Request, res: Response) => {
+      res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({
+        id: '/',
+        name: 'Muzillac Tennis Club (TCM)',
+        short_name: 'TCM 2027',
+        description:
+          'Application du Tennis Club de Muzillac : calendrier, mon espace adhérent, rencontres et informations du club.',
+        theme_color: '#12151b',
+        background_color: '#0d0f12',
+        display: 'standalone',
+        orientation: 'portrait-primary',
+        lang: 'fr',
+        start_url: '/',
+        scope: '/',
+        icons: [
+          { src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+          { src: '/pwa-512x512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+          { src: '/pwa-maskable-512x512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+        ],
+      });
+    });
+
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: {

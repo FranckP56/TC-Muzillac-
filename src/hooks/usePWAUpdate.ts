@@ -10,36 +10,65 @@ export function usePWAUpdate() {
   useEffect(() => {
     if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return;
 
-    const updateSW = registerSW({
-      immediate: true,
-      onNeedRefresh() {
-        setNeedRefresh(true);
-      },
-      onRegisteredSW(_swUrl, registration) {
-        if (!registration) return;
-        regRef.current = registration;
+    let cleanupInterval: number | undefined;
+    let cleanupVisibility: (() => void) | undefined;
+    let cancelled = false;
 
-        // Vérification périodique des mises à jour (toutes les 30 minutes)
-        const intervalId = window.setInterval(() => {
+    const attachRegistrationListeners = (registration: ServiceWorkerRegistration) => {
+      regRef.current = registration;
+
+      // Vérification périodique des mises à jour (toutes les 30 minutes)
+      cleanupInterval = window.setInterval(() => {
+        registration.update().catch(() => {});
+      }, 30 * 60 * 1000);
+
+      // Vérification dès que l'adhérent rouvre l'application depuis l'écran d'accueil (iOS / Android)
+      const onVisibilityChange = () => {
+        if (document.visibilityState === 'visible') {
           registration.update().catch(() => {});
-        }, 30 * 60 * 1000);
+        }
+      };
+      document.addEventListener('visibilitychange', onVisibilityChange);
+      cleanupVisibility = () => document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
 
-        // Vérification dès que l'adhérent rouvre l'application depuis l'écran d'accueil (iOS / Android)
-        const onVisibilityChange = () => {
-          if (document.visibilityState === 'visible') {
-            registration.update().catch(() => {});
+    if (import.meta.env.DEV) {
+      // En mode dev, /sw.js est servi sans hook HMR par server.ts
+      navigator.serviceWorker
+        .register('/sw.js', { scope: '/' })
+        .then((registration) => {
+          if (cancelled) return;
+          attachRegistrationListeners(registration);
+          if (registration.waiting) {
+            setNeedRefresh(true);
           }
-        };
-        document.addEventListener('visibilitychange', onVisibilityChange);
+          registration.addEventListener('updatefound', () => {
+            const installing = registration.installing;
+            if (!installing) return;
+            installing.addEventListener('statechange', () => {
+              if (installing.state === 'installed' && navigator.serviceWorker.controller) {
+                setNeedRefresh(true);
+              }
+            });
+          });
+        })
+        .catch(() => {
+          // Ignorer silencieusement si l'iframe ou le contexte bloque le Service Worker
+        });
+    } else {
+      const updateSW = registerSW({
+        immediate: true,
+        onNeedRefresh() {
+          setNeedRefresh(true);
+        },
+        onRegisteredSW(_swUrl, registration) {
+          if (!registration || cancelled) return;
+          attachRegistrationListeners(registration);
+        },
+      });
 
-        return () => {
-          window.clearInterval(intervalId);
-          document.removeEventListener('visibilitychange', onVisibilityChange);
-        };
-      },
-    });
-
-    updateSwRef.current = updateSW;
+      updateSwRef.current = updateSW;
+    }
 
     // Écoute des changements de contrôleur (lorsque skipWaiting prend le relais)
     let refreshing = false;
@@ -52,6 +81,9 @@ export function usePWAUpdate() {
     navigator.serviceWorker.addEventListener('controllerchange', onControllerChange);
 
     return () => {
+      cancelled = true;
+      if (cleanupInterval !== undefined) window.clearInterval(cleanupInterval);
+      if (cleanupVisibility) cleanupVisibility();
       navigator.serviceWorker.removeEventListener('controllerchange', onControllerChange);
     };
   }, []);

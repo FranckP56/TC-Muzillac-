@@ -56,8 +56,10 @@ export default defineConfig(() => {
           maximumFileSizeToCacheInBytes: 10 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
         },
+        // Désactivé en dev car vite-plugin-pwa appelle import.meta.hot.send() avant connexion WS (SendBeforeConnectError sous Vite 8 / DISABLE_HMR=true).
+        // En mode dev, server.ts sert /sw.js et /manifest.webmanifest sans dépendance HMR.
         devOptions: {
-          enabled: true,
+          enabled: false,
           type: 'module',
         },
       }),
