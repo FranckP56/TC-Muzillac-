@@ -129,6 +129,12 @@ function doPost(e) {
       return createJsonResponse(handleDeletePushSubscriptions(json));
     } else if (action === 'getPushSubscriptions') {
       return createJsonResponse(handleGetPushSubscriptions(json));
+    } else if (action === 'verifyAdherentPushContext') {
+      return createJsonResponse(handleVerifyAdherentPushContext(json));
+    } else if (action === 'verifyAdherentAbsenceContext') {
+      return createJsonResponse(handleVerifyAdherentAbsenceContext(json));
+    } else if (action === 'verifyAdherentMatchContext') {
+      return createJsonResponse(handleVerifyAdherentMatchContext(json));
     } else {
       return createJsonResponse({ success: false, error: 'Action inconnue : ' + action });
     }
@@ -817,7 +823,9 @@ function findAdherentsPortalCols(headersRow) {
     representantLegal: findIdx(['statut representant legal', 'representant legal'], 8),
     email: findIdx(['email', 'mail'], 20),
     email2: findIdx(['2eme email', 'email 2'], -1),
-    licence: findIdx(['licence', 'n° licence', 'n° de licence', 'numero licence', 'numero de licence', 'licence fft'], 22)
+    licence: findIdx(['licence', 'n° licence', 'n° de licence', 'numero licence', 'numero de licence', 'licence fft'], 22),
+    formuleCours: findIdx(['formule cours', 'inscrit cours', 'cours collectif', 'formule', 'statut cours', 'inscription cours'], 52),
+    groupeEnseignement: findIdx(['groupe enseignement', 'groupe de cours', 'groupe', 'creneau'], 54)
   };
 }
 
@@ -1305,6 +1313,525 @@ function handleGetPushSubscriptions(payload) {
     });
   }
   return { success: true, subscriptions: subscriptions };
+}
+
+function getColIndexPortal(headers, matchKeywords, defaultIndex) {
+  for (var i = 0; i < headers.length; i++) {
+    var h = headers[i];
+    for (var k = 0; k < matchKeywords.length; k++) {
+      if (h.indexOf(matchKeywords[k]) !== -1) return i;
+    }
+  }
+  return defaultIndex;
+}
+
+function getClubBureauContactsFromSheetPortal() {
+  var rows = getClubInfoSheetValues();
+  var out = {
+    president: '', presidentEmail: '',
+    secretaire: '', secretaireEmail: '',
+    tresorier: '', tresorierEmail: ''
+  };
+  for (var i = 1; i < rows.length; i++) {
+    var key = String(rows[i][0] || '').trim().toLowerCase();
+    var val = String(rows[i][1] || '').trim();
+    if (!key) continue;
+    if ((key.indexOf('president') !== -1 || key.indexOf('président') !== -1) && key.indexOf('mail') !== -1) out.presidentEmail = val;
+    else if ((key.indexOf('president') !== -1 || key.indexOf('président') !== -1) && key.indexOf('tel') === -1 && key.indexOf('portable') === -1) out.president = val;
+    else if ((key.indexOf('secretaire') !== -1 || key.indexOf('secrétaire') !== -1) && key.indexOf('mail') !== -1) out.secretaireEmail = val;
+    else if ((key.indexOf('secretaire') !== -1 || key.indexOf('secrétaire') !== -1) && key.indexOf('tel') === -1 && key.indexOf('portable') === -1) out.secretaire = val;
+    else if ((key.indexOf('tresorier') !== -1 || key.indexOf('trésorier') !== -1) && key.indexOf('mail') !== -1) out.tresorierEmail = val;
+    else if ((key.indexOf('tresorier') !== -1 || key.indexOf('trésorier') !== -1) && key.indexOf('tel') === -1 && key.indexOf('portable') === -1) out.tresorier = val;
+  }
+  return out;
+}
+
+function normalizeTextForPushGas(val) {
+  return String(val || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\\u0300-\\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+function namesLikelyMatchGas(a, b) {
+  var na = normalizeTextForPushGas(a);
+  var nb = normalizeTextForPushGas(b);
+  if (!na || !nb) return false;
+  if (na === nb) return true;
+  var ta = na.split(' ').filter(function(t) { return t.length >= 2; });
+  var tb = nb.split(' ').filter(function(t) { return t.length >= 2; });
+  if (ta.length >= 2 && tb.length >= 2) {
+    return ta.every(function(t) { return tb.indexOf(t) !== -1; }) ||
+      tb.every(function(t) { return ta.indexOf(t) !== -1; });
+  }
+  return false;
+}
+
+function verifyPortalSessionForPushGas(sessionToken, inputLicence) {
+  var token = String(sessionToken || '').trim();
+  var normInputLic = normalizePortalLicence(inputLicence);
+  if (!token || !normInputLic) {
+    return { ok: false, error: 'Session adhérent manquante ou expirée.' };
+  }
+
+  var rawSession = null;
+  var props = null;
+  try {
+    props = PropertiesService.getScriptProperties();
+    rawSession = props.getProperty('tcm_sess_' + token);
+  } catch (e) {}
+
+  var cache = CacheService.getScriptCache();
+  if (!rawSession) {
+    rawSession = cache.get('tcm_adh_sess_' + token);
+  }
+  if (!rawSession) {
+    return { ok: false, error: 'Votre session Mon Espace a expiré. Veuillez vous reconnecter.' };
+  }
+
+  var session = null;
+  try {
+    session = JSON.parse(rawSession);
+  } catch (e) {
+    return { ok: false, error: 'Session adhérent invalide.' };
+  }
+
+  if (session && session.expiresAt && Date.now() > Number(session.expiresAt)) {
+    try { if (props) props.deleteProperty('tcm_sess_' + token); } catch (e) {}
+    try { cache.remove('tcm_adh_sess_' + token); } catch (e) {}
+    return { ok: false, error: 'Votre session Mon Espace a expiré. Veuillez vous reconnecter.' };
+  }
+
+  var allowed = Array.isArray(session && session.familyLicences) ? session.familyLicences : [];
+  var isAllowed = allowed.some(function(aLic) {
+    return licencesMatchPortal(aLic, normInputLic);
+  });
+  if (!isAllowed) {
+    return { ok: false, error: 'Accès non autorisé pour ce numéro de licence.' };
+  }
+
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sheet = ss.getSheetByName('Adhérents');
+  if (!sheet) {
+    return { ok: false, error: 'Onglet Adhérents introuvable.' };
+  }
+  var rows = sheet.getDataRange().getValues();
+  if (rows.length <= 1) {
+    return { ok: false, error: 'Base adhérents vide.' };
+  }
+  var cols = findAdherentsPortalCols(rows[0]);
+  var match = findMatchingRowByLicencePortal(rows, cols, normInputLic);
+  if (!match) {
+    return { ok: false, error: 'Adhérent introuvable dans le fichier club.' };
+  }
+
+  return {
+    ok: true,
+    ss: ss,
+    session: session,
+    rows: rows,
+    cols: cols,
+    match: match
+  };
+}
+
+function isCourseAssignedForAbsenceGas(rawGroupe) {
+  var g = String(rawGroupe || '').trim();
+  if (!g) return false;
+  var clean = g.split('(')[0].trim();
+  var norm = normalizeTextForPushGas(clean);
+  if (!norm) return false;
+  var excluded = [
+    'pratique libre',
+    'non affecte',
+    'a affecter',
+    'aucun',
+    'sans groupe',
+    'sans cours',
+    'cotisation seule',
+    'adhesion',
+    'parent',
+    'non joueur',
+    'loisir seul'
+  ];
+  for (var i = 0; i < excluded.length; i++) {
+    if (norm === excluded[i] || norm.indexOf(excluded[i]) !== -1) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function collectAdherentLicencesByNamesOrEmailsGas(rows, cols, names, emails) {
+  var foundLicences = [];
+  for (var i = 1; i < rows.length; i++) {
+    var rowLic = normalizePortalLicence(rows[i][cols.licence]);
+    if (!rowLic) continue;
+    var rowName = String(rows[i][cols.nomPrenom] || '').trim();
+    var rowEmail = normalizePortalEmail(rows[i][cols.email]);
+    var rowEmail2 = cols.email2 >= 0 ? normalizePortalEmail(rows[i][cols.email2]) : '';
+
+    var matched = false;
+    for (var e = 0; e < emails.length; e++) {
+      var targetEmail = normalizePortalEmail(emails[e]);
+      if (targetEmail && (rowEmail === targetEmail || (rowEmail2 && rowEmail2 === targetEmail))) {
+        matched = true;
+        break;
+      }
+    }
+    if (!matched) {
+      for (var n = 0; n < names.length; n++) {
+        if (namesLikelyMatchGas(rowName, names[n])) {
+          matched = true;
+          break;
+        }
+      }
+    }
+    if (matched && foundLicences.indexOf(rowLic) === -1) {
+      foundLicences.push(rowLic);
+    }
+  }
+  return foundLicences;
+}
+
+function classifyBureauRowRoleGas(rawRole, diplome) {
+  var combined = normalizeTextForPushGas((rawRole || '') + ' ' + (diplome || ''));
+  if (!combined) return 'bureau';
+  if (
+    combined.indexOf('prof') !== -1 ||
+    combined.indexOf('enseign') !== -1 ||
+    combined.indexOf('coach') !== -1 ||
+    combined.indexOf('moniteur') !== -1 ||
+    combined.indexOf('initiateur') !== -1 ||
+    combined.indexOf('bpjeps') !== -1 ||
+    combined.indexOf('desjeps') !== -1 ||
+    combined.indexOf('dejeps') !== -1 ||
+    combined.indexOf('cqp') !== -1 ||
+    /\\bde\\b/.test(combined)
+  ) {
+    return 'prof';
+  }
+  return 'bureau';
+}
+
+function handleVerifyAdherentPushContext(payload) {
+  var ctx = verifyPortalSessionForPushGas(payload && payload.sessionToken, payload && payload.licence);
+  if (!ctx.ok) return { success: false, error: ctx.error };
+
+  var row = ctx.match.row;
+  var cols = ctx.cols;
+  var foundLic = ctx.match.rowLic;
+  var foundName = String(row[cols.nomPrenom] || '').trim();
+  var foundEmail = normalizePortalEmail(row[cols.email]);
+  var foundEmail2 = cols.email2 >= 0 ? normalizePortalEmail(row[cols.email2]) : '';
+
+  var derivedRoles = [];
+  function addRole(r) {
+    if (derivedRoles.indexOf(r) === -1) derivedRoles.push(r);
+  }
+
+  var bSheet = ctx.ss.getSheetByName('Bureau_Profs');
+  if (bSheet) {
+    var bRows = bSheet.getDataRange().getValues();
+    for (var i = 1; i < bRows.length; i++) {
+      var bRole = String(bRows[i][0] || '').trim();
+      var bNom = String(bRows[i][1] || '').trim();
+      var bDip = String(bRows[i][2] || '').trim();
+      var bEmail = normalizePortalEmail(bRows[i][4]);
+      if (!bNom && !bEmail) continue;
+      var isMatch =
+        (bEmail && (bEmail === foundEmail || (foundEmail2 && bEmail === foundEmail2))) ||
+        (bNom && namesLikelyMatchGas(bNom, foundName));
+      if (isMatch) {
+        addRole(classifyBureauRowRoleGas(bRole, bDip));
+      }
+    }
+  }
+
+  var clubInfo = getClubBureauContactsFromSheetPortal();
+  var ciCandidates = [
+    { nom: clubInfo.president, email: clubInfo.presidentEmail },
+    { nom: clubInfo.secretaire, email: clubInfo.secretaireEmail },
+    { nom: clubInfo.tresorier, email: clubInfo.tresorierEmail }
+  ];
+  for (var c = 0; c < ciCandidates.length; c++) {
+    var ciNom = String(ciCandidates[c].nom || '').trim();
+    var ciEmail = normalizePortalEmail(ciCandidates[c].email);
+    if (
+      (ciEmail && (ciEmail === foundEmail || (foundEmail2 && ciEmail === foundEmail2))) ||
+      (ciNom && namesLikelyMatchGas(ciNom, foundName))
+    ) {
+      addRole('bureau');
+    }
+  }
+
+  var captainTeams = [];
+  var rSheet = ctx.ss.getSheetByName('Rencontres');
+  if (rSheet) {
+    var rRows = rSheet.getDataRange().getValues();
+    if (rRows.length > 1) {
+      var rHeaders = rRows[0].map(function(h) { return String(h || '').trim().toLowerCase(); });
+      var idxEq = getColIndexPortal(rHeaders, ["numéro de l'équipe", 'équipe', 'numero equipe'], 6);
+      var idxCapNom = getColIndexPortal(rHeaders, ['nom capitaine', 'capitaine'], 17);
+      var idxCapPrenom = getColIndexPortal(rHeaders, ['prénom capitaine', 'prenom capitaine'], 18);
+      var idxCapLic = getColIndexPortal(rHeaders, ['licence capitaine'], 19);
+      var idxCapMail = getColIndexPortal(rHeaders, ['mail capitaine', 'email capitaine'], 21);
+
+      for (var r = 1; r < rRows.length; r++) {
+        var rRow = rRows[r];
+        var capLic = idxCapLic >= 0 ? normalizePortalLicence(rRow[idxCapLic]) : '';
+        var capMail = idxCapMail >= 0 ? normalizePortalEmail(rRow[idxCapMail]) : '';
+        var capFull = ((idxCapPrenom >= 0 ? String(rRow[idxCapPrenom] || '').trim() : '') + ' ' + (idxCapNom >= 0 ? String(rRow[idxCapNom] || '').trim() : '')).trim();
+        var isCap =
+          (capLic && licencesMatchPortal(capLic, foundLic)) ||
+          (capMail && (capMail === foundEmail || (foundEmail2 && capMail === foundEmail2))) ||
+          (capFull && namesLikelyMatchGas(capFull, foundName));
+        if (isCap) {
+          addRole('capitaine');
+          var eqLabel = idxEq >= 0 ? String(rRow[idxEq] || '').trim() : '';
+          if (eqLabel && captainTeams.indexOf(eqLabel) === -1) {
+            captainTeams.push(eqLabel);
+          }
+        }
+      }
+    }
+  }
+
+  return {
+    success: true,
+    licence: foundLic,
+    nomPrenom: foundName,
+    derivedRoles: derivedRoles,
+    captainTeams: captainTeams
+  };
+}
+
+function handleVerifyAdherentAbsenceContext(payload) {
+  var ctx = verifyPortalSessionForPushGas(payload && payload.sessionToken, payload && payload.licence);
+  if (!ctx.ok) return { success: false, error: ctx.error };
+
+  var row = ctx.match.row;
+  var cols = ctx.cols;
+  var foundLic = ctx.match.rowLic;
+  var foundName = String(row[cols.nomPrenom] || '').trim();
+  var rawGroupe = cols.groupeEnseignement >= 0 ? String(row[cols.groupeEnseignement] || '').trim() : '';
+
+  if (!isCourseAssignedForAbsenceGas(rawGroupe)) {
+    return {
+      success: false,
+      error: "Seuls les adhérents affectés à un groupe de cours peuvent envoyer un signalement d'absence."
+    };
+  }
+
+  var dateCours = String((payload && payload.dateCours) || '').trim().slice(0, 32);
+  if (!dateCours) {
+    return { success: false, error: 'Date du cours manquante.' };
+  }
+
+  var cache = CacheService.getScriptCache();
+  var cdKey = 'tcm_abs_cd_' + getPortalOtpCacheKey(foundLic) + '_' + dateCours.replace(/[^a-zA-Z0-9]/g, '');
+  if (cache.get(cdKey)) {
+    return {
+      success: false,
+      error: 'Une absence a déjà été signalée pour cette date il y a moins de 60 secondes.'
+    };
+  }
+  cache.put(cdKey, '1', 60);
+
+  var cleanGroupe = rawGroupe.split('(')[0].trim() || rawGroupe;
+  var normAdhGroupe = normalizeTextForPushGas(cleanGroupe);
+  var reqGroupe = String((payload && payload.groupeNom) || '').trim();
+  var normReqGroupe = normalizeTextForPushGas(reqGroupe.split('(')[0].trim());
+
+  var effectiveGroupeNom = cleanGroupe;
+  var heureDebut = '';
+  var teacherNames = [];
+  var teacherEmails = [];
+
+  var cgSheet = ctx.ss.getSheetByName('Cours_Groupes');
+  if (cgSheet) {
+    var cgRows = cgSheet.getDataRange().getValues();
+    for (var i = 1; i < cgRows.length; i++) {
+      var cgName = String(cgRows[i][1] || '').trim();
+      var actif = String(cgRows[i][11] || 'OUI').trim().toUpperCase();
+      if (!cgName || actif === 'NON') continue;
+      var normCg = normalizeTextForPushGas(cgName);
+      var matchesAdh = normCg === normAdhGroupe || normCg.indexOf(normAdhGroupe) !== -1 || normAdhGroupe.indexOf(normCg) !== -1;
+      var matchesReq = normReqGroupe && (normCg === normReqGroupe || normCg.indexOf(normReqGroupe) !== -1 || normReqGroupe.indexOf(normCg) !== -1);
+      if (matchesAdh || (matchesReq && normAdhGroupe)) {
+        effectiveGroupeNom = cgName;
+        if (!heureDebut) heureDebut = String(cgRows[i][3] || '').trim();
+        var ensStr = String(cgRows[i][6] || '').trim();
+        if (ensStr) {
+          ensStr.split(/[,;\\/]+/).forEach(function(part) {
+            var p = part.trim();
+            if (p && teacherNames.indexOf(p) === -1) teacherNames.push(p);
+          });
+        }
+        break;
+      }
+    }
+  }
+
+  var allProfNames = [];
+  var bureauNames = [];
+  var bureauEmails = [];
+
+  var bSheet = ctx.ss.getSheetByName('Bureau_Profs');
+  if (bSheet) {
+    var bRows = bSheet.getDataRange().getValues();
+    for (var b = 1; b < bRows.length; b++) {
+      var bRole = String(bRows[b][0] || '').trim();
+      var bNom = String(bRows[b][1] || '').trim();
+      var bDip = String(bRows[b][2] || '').trim();
+      var bEmail = normalizePortalEmail(bRows[b][4]);
+      if (!bNom) continue;
+      if (classifyBureauRowRoleGas(bRole, bDip) === 'prof') {
+        if (allProfNames.indexOf(bNom) === -1) allProfNames.push(bNom);
+        var isAssignedProf = teacherNames.some(function(tn) { return namesLikelyMatchGas(bNom, tn); });
+        if (isAssignedProf && bEmail && teacherEmails.indexOf(bEmail) === -1) {
+          teacherEmails.push(bEmail);
+        }
+      } else {
+        if (bureauNames.indexOf(bNom) === -1) bureauNames.push(bNom);
+        if (bEmail && bureauEmails.indexOf(bEmail) === -1) bureauEmails.push(bEmail);
+      }
+    }
+  }
+
+  if (teacherNames.length === 0 && allProfNames.length > 0) {
+    teacherNames = allProfNames;
+  }
+
+  var clubInfo = getClubBureauContactsFromSheetPortal();
+  if (clubInfo.president && bureauNames.indexOf(clubInfo.president) === -1) bureauNames.push(clubInfo.president);
+  if (clubInfo.presidentEmail && bureauEmails.indexOf(clubInfo.presidentEmail) === -1) bureauEmails.push(clubInfo.presidentEmail);
+  if (clubInfo.secretaire && bureauNames.indexOf(clubInfo.secretaire) === -1) bureauNames.push(clubInfo.secretaire);
+  if (clubInfo.secretaireEmail && bureauEmails.indexOf(clubInfo.secretaireEmail) === -1) bureauEmails.push(clubInfo.secretaireEmail);
+  if (clubInfo.tresorier && bureauNames.indexOf(clubInfo.tresorier) === -1) bureauNames.push(clubInfo.tresorier);
+  if (clubInfo.tresorierEmail && bureauEmails.indexOf(clubInfo.tresorierEmail) === -1) bureauEmails.push(clubInfo.tresorierEmail);
+
+  var teacherLicences = collectAdherentLicencesByNamesOrEmailsGas(ctx.rows, cols, teacherNames, teacherEmails);
+  var bureauLicences = collectAdherentLicencesByNamesOrEmailsGas(ctx.rows, cols, bureauNames, bureauEmails);
+
+  return {
+    success: true,
+    adherentNomPrenom: foundName,
+    groupeNom: effectiveGroupeNom,
+    heureDebut: heureDebut,
+    teacherNames: teacherNames,
+    teacherLicences: teacherLicences,
+    bureauNames: bureauNames,
+    bureauLicences: bureauLicences
+  };
+}
+
+function handleVerifyAdherentMatchContext(payload) {
+  var ctx = verifyPortalSessionForPushGas(payload && payload.sessionToken, payload && payload.licence);
+  if (!ctx.ok) return { success: false, error: ctx.error };
+
+  var foundLic = ctx.match.rowLic;
+  var foundName = String(ctx.match.row[ctx.cols.nomPrenom] || '').trim();
+  var dateRencontre = String((payload && payload.dateRencontre) || '').trim().slice(0, 32);
+  var equipeLabel = String((payload && payload.equipeLabel) || '').trim().slice(0, 80);
+  var rencontreId = String((payload && payload.rencontreId) || '').trim();
+
+  if (!dateRencontre) {
+    return { success: false, error: 'Date de rencontre manquante.' };
+  }
+
+  var cache = CacheService.getScriptCache();
+  var cdKey = 'tcm_mabs_cd_' + getPortalOtpCacheKey(foundLic) + '_' + dateRencontre.replace(/[^a-zA-Z0-9]/g, '');
+  if (cache.get(cdKey)) {
+    return {
+      success: false,
+      error: 'Un empêchement a déjà été envoyé pour cette rencontre il y a moins de 60 secondes.'
+    };
+  }
+  cache.put(cdKey, '1', 60);
+
+  var rSheet = ctx.ss.getSheetByName('Rencontres');
+  var captainNom = '';
+  var captainEmails = [];
+  var captainLicences = [];
+  var effectiveEquipe = equipeLabel;
+
+  if (rSheet) {
+    var rRows = rSheet.getDataRange().getValues();
+    if (rRows.length > 1) {
+      var rHeaders = rRows[0].map(function(h) { return String(h || '').trim().toLowerCase(); });
+      var idxDate = getColIndexPortal(rHeaders, ['date de la rencontre', 'date'], 7);
+      var idxEq = getColIndexPortal(rHeaders, ["numéro de l'équipe", 'équipe', 'numero equipe'], 6);
+      var idxCapNom = getColIndexPortal(rHeaders, ['nom capitaine', 'capitaine'], 17);
+      var idxCapPrenom = getColIndexPortal(rHeaders, ['prénom capitaine', 'prenom capitaine'], 18);
+      var idxCapLic = getColIndexPortal(rHeaders, ['licence capitaine'], 19);
+      var idxCapMail = getColIndexPortal(rHeaders, ['mail capitaine', 'email capitaine'], 21);
+
+      var normReqEq = normalizeTextForPushGas(equipeLabel);
+      var reqDateDigits = dateRencontre.replace(/\\D/g, '');
+      var matchIdIdx = -1;
+      var idParts = rencontreId.match(/(?:match|rencontre)-(\\d+)/);
+      if (idParts && idParts[1]) {
+        matchIdIdx = parseInt(idParts[1], 10);
+      }
+
+      var targetRow = null;
+      if (matchIdIdx >= 1 && matchIdIdx < rRows.length) {
+        targetRow = rRows[matchIdIdx];
+      } else {
+        for (var i = 1; i < rRows.length; i++) {
+          var rowDate = rRows[i][idxDate];
+          var rowDateStr = '';
+          if (Object.prototype.toString.call(rowDate) === '[object Date]') {
+            rowDateStr = ('0' + rowDate.getDate()).slice(-2) + '/' + ('0' + (rowDate.getMonth() + 1)).slice(-2) + '/' + rowDate.getFullYear();
+          } else {
+            rowDateStr = String(rowDate || '').trim();
+          }
+          var rowDateDigits = rowDateStr.replace(/\\D/g, '');
+          var rowEq = idxEq >= 0 ? String(rRows[i][idxEq] || '').trim() : '';
+          var normRowEq = normalizeTextForPushGas(rowEq);
+          if (rowDateDigits === reqDateDigits && (!normReqEq || normRowEq === normReqEq || normReqEq.indexOf(normRowEq) !== -1)) {
+            targetRow = rRows[i];
+            break;
+          }
+        }
+      }
+
+      if (targetRow) {
+        var rEq = idxEq >= 0 ? String(targetRow[idxEq] || '').trim() : '';
+        if (rEq) effectiveEquipe = rEq;
+        var cNom = idxCapNom >= 0 ? String(targetRow[idxCapNom] || '').trim() : '';
+        var cPrenom = idxCapPrenom >= 0 ? String(targetRow[idxCapPrenom] || '').trim() : '';
+        captainNom = (cPrenom ? cPrenom + ' ' + cNom : cNom).trim();
+        var cLic = idxCapLic >= 0 ? normalizePortalLicence(targetRow[idxCapLic]) : '';
+        var cMail = idxCapMail >= 0 ? normalizePortalEmail(targetRow[idxCapMail]) : '';
+        if (cLic) captainLicences.push(cLic);
+        if (cMail) captainEmails.push(cMail);
+      }
+    }
+  }
+
+  if (captainNom || captainEmails.length > 0) {
+    var resolvedLics = collectAdherentLicencesByNamesOrEmailsGas(
+      ctx.rows,
+      ctx.cols,
+      captainNom ? [captainNom] : [],
+      captainEmails
+    );
+    resolvedLics.forEach(function(lic) {
+      if (captainLicences.indexOf(lic) === -1) captainLicences.push(lic);
+    });
+  }
+
+  return {
+    success: true,
+    adherentNomPrenom: foundName,
+    captainNom: captainNom,
+    captainLicences: captainLicences,
+    equipeLabel: effectiveEquipe
+  };
 }`;
 
   const handleCopy = (content: string) => {

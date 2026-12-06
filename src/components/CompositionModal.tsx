@@ -28,7 +28,10 @@ import {
   ArrowUp,
   ArrowDown,
   ExternalLink,
-  Navigation
+  Navigation,
+  Bell,
+  Send,
+  Loader2
 } from 'lucide-react';
 import { formatJourneeLabel, formatMuzillacClubName, isComiteMorbihanBye, getComiteByeScore } from './RencontresTab';
 import { motion, AnimatePresence } from 'motion/react';
@@ -36,6 +39,8 @@ import { Adherent, CapitaineEntry, ClubInfo, Rencontre, MatchComposition, Frozen
 import { checkFFT2027Eligibility, getRequiredSex, getYouthSurclassementLabel } from '../utils/fftEligibility';
 import { getRankingMeta, getRankingWeight, getDoubleRankingWeight, cleanRanking } from '../utils/ranking';
 import { checkSinglesRankingOrder, getNextFftMonthlyRankingRelease } from '../utils/fftCalendar';
+import { buildPersonalizedConvocationPayloads } from '../utils/pushTargeting';
+import type { SendStaffPushPayload, SendStaffPushResult, StaffPushTier } from '../hooks/usePushNotifications';
 import { 
   getCompetitionFormat, 
   getEffectiveMatchDate,
@@ -108,6 +113,10 @@ interface CompositionModalProps {
   userRole?: UserRole;
   clubInfo?: ClubInfo;
   capitaines?: CapitaineEntry[];
+  staffPushToken?: string | null;
+  onSendPersonalizedPush?: (payload: SendStaffPushPayload) => Promise<SendStaffPushResult>;
+  onAuthenticatePushSecret?: (secret: string) => Promise<{ ok: boolean; tier?: StaffPushTier; error?: string }>;
+  onOpenPushModal?: () => void;
 }
 
 type SlotKey = 
@@ -137,6 +146,10 @@ export const CompositionModal: React.FC<CompositionModalProps> = ({
   userRole = 'adherent',
   clubInfo,
   capitaines,
+  staffPushToken,
+  onSendPersonalizedPush,
+  onAuthenticatePushSecret,
+  onOpenPushModal,
 }) => {
   // Navigation / Slider entre rencontres selon les critères actifs
   const [direction, setDirection] = useState<number>(1);
@@ -304,6 +317,9 @@ export const CompositionModal: React.FC<CompositionModalProps> = ({
     setBlockedAlertMessage(null);
     setValidationSuccess(null);
     setIsItineraryModalOpen(false);
+    setPushStatusMsg(null);
+    setShowInlinePushSecret(false);
+    setInlinePushSecretInput('');
   }, [rencontre?.id]);
 
   // Slot en cours de sélection
@@ -330,6 +346,12 @@ export const CompositionModal: React.FC<CompositionModalProps> = ({
   const [copiedOpponentSms, setCopiedOpponentSms] = useState(false);
   const [blockedAlertMessage, setBlockedAlertMessage] = useState<string | null>(null);
   const [validationSuccess, setValidationSuccess] = useState<string | null>(null);
+
+  // État notification Push directe des joueurs convoqués
+  const [isSendingPush, setIsSendingPush] = useState(false);
+  const [pushStatusMsg, setPushStatusMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [showInlinePushSecret, setShowInlinePushSecret] = useState(false);
+  const [inlinePushSecretInput, setInlinePushSecretInput] = useState('');
 
   // État Google Sheets & Gel des classements
   const [isConfirmGsheetOpen, setIsConfirmGsheetOpen] = useState(false);
@@ -1290,6 +1312,92 @@ export const CompositionModal: React.FC<CompositionModalProps> = ({
     () => getEffectiveMatchVenueInfo(effectiveRencontreForVenue),
     [effectiveRencontreForVenue]
   );
+
+  const convocationPushPayloads = useMemo(() => {
+    if (!rencontre) return [];
+    const mergedAdherents = Array.from(new Set([...adherents, ...Array.from(adherentsById.values())]));
+    const liveSnapshot: MatchComposition = {
+      ...composition,
+      dateRencontreValidee: matchDateInput,
+      heureDebut: matchHourInput,
+      lieuRencontre: effectiveVenueLabel,
+      heuresRotations: rotationHours,
+      frozenPlayers: hasAnyAssignedPlayer ? undefined : composition.frozenPlayers,
+    };
+    return buildPersonalizedConvocationPayloads(rencontre, liveSnapshot, mergedAdherents);
+  }, [
+    rencontre,
+    adherents,
+    adherentsById,
+    composition,
+    matchDateInput,
+    matchHourInput,
+    effectiveVenueLabel,
+    rotationHours,
+    hasAnyAssignedPlayer,
+  ]);
+
+  const handleNotifyPlayersPush = async (overrideCredential?: string) => {
+    if (!onSendPersonalizedPush) return;
+    if (convocationPushPayloads.length === 0) {
+      setPushStatusMsg({
+        type: 'err',
+        text: 'Aucun joueur avec numéro de licence dans la composition.',
+      });
+      return;
+    }
+
+    const cred = (overrideCredential || '').trim();
+    if (!staffPushToken && !cred) {
+      setShowInlinePushSecret(true);
+      setPushStatusMsg(null);
+      return;
+    }
+
+    setIsSendingPush(true);
+    setPushStatusMsg(null);
+    try {
+      if (!staffPushToken && cred && onAuthenticatePushSecret) {
+        const authRes = await onAuthenticatePushSecret(cred);
+        if (!authRes.ok) {
+          setPushStatusMsg({
+            type: 'err',
+            text: authRes.error || 'Pass Push ou clé refusé.',
+          });
+          setIsSendingPush(false);
+          return;
+        }
+      }
+
+      const res = await onSendPersonalizedPush({
+        messages: convocationPushPayloads.map(({ playerName: _ignored, ...item }) => item),
+        overrideCredential: cred || undefined,
+      });
+
+      if (!res.success) {
+        setPushStatusMsg({
+          type: 'err',
+          text: res.error || "Échec de l'envoi des notifications Push.",
+        });
+        return;
+      }
+
+      setShowInlinePushSecret(false);
+      setInlinePushSecretInput('');
+      const totalPlayers = convocationPushPayloads.length;
+      const sent = res.sent ?? 0;
+      const subs = res.totalSubscribers ?? 0;
+      setPushStatusMsg({
+        type: 'ok',
+        text:
+          subs === 0
+            ? `Aucun des ${totalPlayers} joueur(s) convoqué(s) n'a encore activé les notifications Push sur son téléphone.`
+            : `Convocation Push envoyée : ${sent} appareil(s) notifié(s) pour ${totalPlayers} joueur(s).`,
+      });
+    } finally {
+      setIsSendingPush(false);
+    }
+  };
 
   if (!isOpen || !rencontre) return null;
 
@@ -2688,10 +2796,101 @@ export const CompositionModal: React.FC<CompositionModalProps> = ({
         </div>
 
         {/* ==================== PIED DE PAGE ET ACTIONS ==================== */}
+        {(showInlinePushSecret || pushStatusMsg) && !isAdherentView && (
+          <div className="shrink-0 px-3 sm:px-5 py-2.5 border-t border-[#252b37] bg-[#0e1218] space-y-2">
+            {pushStatusMsg && (
+              <div
+                className={`px-3 py-2 rounded-xl border text-xs flex items-center justify-between gap-2 ${
+                  pushStatusMsg.type === 'ok'
+                    ? 'bg-emerald-500/10 border-emerald-500/35 text-emerald-200'
+                    : 'bg-red-500/10 border-red-500/35 text-red-200'
+                }`}
+              >
+                <span>{pushStatusMsg.text}</span>
+                <button
+                  type="button"
+                  onClick={() => setPushStatusMsg(null)}
+                  className="text-zinc-400 hover:text-white cursor-pointer shrink-0"
+                  aria-label="Fermer le message Push"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+
+            {showInlinePushSecret && !staffPushToken && (
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 bg-[#141923] border border-amber-500/30 rounded-xl p-2.5">
+                <div className="text-[11px] text-amber-200 flex-1 min-w-0">
+                  <span className="font-bold">Pass Push ou clé requis :</span>{' '}
+                  <span className="text-zinc-400">
+                    connectez-vous via Mon Espace Adhérent ou saisissez votre Pass Push.
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="password"
+                    value={inlinePushSecretInput}
+                    onChange={(e) => setInlinePushSecretInput(e.target.value)}
+                    placeholder="Pass Push / clé…"
+                    className="w-40 sm:w-44 px-2.5 py-1.5 rounded-lg bg-[#0b0e14] border border-zinc-700 text-xs text-white focus:outline-none focus:border-amber-400"
+                  />
+                  <button
+                    type="button"
+                    disabled={isSendingPush || !inlinePushSecretInput.trim()}
+                    onClick={() => void handleNotifyPlayersPush(inlinePushSecretInput)}
+                    className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white text-xs font-bold flex items-center gap-1 cursor-pointer shrink-0"
+                  >
+                    {isSendingPush ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
+                    <span>Valider & envoyer</span>
+                  </button>
+                  {onOpenPushModal && (
+                    <button
+                      type="button"
+                      onClick={onOpenPushModal}
+                      className="px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-[11px] font-semibold cursor-pointer shrink-0"
+                    >
+                      Aide
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setShowInlinePushSecret(false)}
+                    className="p-1.5 rounded-lg text-zinc-400 hover:text-white cursor-pointer"
+                    aria-label="Annuler"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
         <div className={`shrink-0 p-3 sm:p-5 border-t border-[#252b37] bg-[#11141a] flex flex-col sm:flex-row items-center gap-2.5 sm:gap-3 ${isAdherentView ? 'justify-end' : 'justify-between'}`}>
           
           {!isAdherentView && (
           <div className="flex items-center gap-2 w-full sm:w-auto flex-wrap">
+            {canEdit && onSendPersonalizedPush && !isComiteBye && (
+              <button
+                type="button"
+                disabled={isSendingPush || convocationPushPayloads.length === 0}
+                onClick={() => void handleNotifyPlayersPush()}
+                className="flex-1 sm:flex-none px-3.5 py-2.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 disabled:opacity-45 border border-amber-500/40 text-amber-200 hover:text-white text-xs font-bold transition flex items-center justify-center gap-2 cursor-pointer disabled:cursor-not-allowed"
+                title={
+                  convocationPushPayloads.length > 0
+                    ? `Envoyer une convocation Push personnalisée (poste & horaire) à ${convocationPushPayloads.length} joueur(s)`
+                    : 'Sélectionnez au moins un joueur licencié pour envoyer la convocation Push'
+                }
+              >
+                {isSendingPush ? (
+                  <Loader2 className="w-4 h-4 text-amber-400 animate-spin shrink-0" />
+                ) : (
+                  <Bell className="w-4 h-4 text-amber-400 shrink-0" />
+                )}
+                <span>Notifier convoqués ({convocationPushPayloads.length})</span>
+              </button>
+            )}
+
             <a
               href={playersSmsHref}
               onClick={() => {

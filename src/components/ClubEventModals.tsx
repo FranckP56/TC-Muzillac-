@@ -17,6 +17,8 @@ import {
   AlertTriangle,
   FileText,
   ZoomIn,
+  Copy,
+  Bell,
 } from 'lucide-react';
 import { ClubEvent } from '../types/tennis';
 import { normalizeDateString, parseDateToJs } from '../utils/dateUtils';
@@ -145,6 +147,8 @@ interface ClubEventDetailModalProps {
   onClose: () => void;
   canManage: boolean;
   onEdit: (event: ClubEvent) => void;
+  onDuplicate?: (event: ClubEvent) => void;
+  onNotify?: (event: ClubEvent) => void;
 }
 
 export const ClubEventDetailModal: React.FC<ClubEventDetailModalProps> = ({
@@ -152,6 +156,8 @@ export const ClubEventDetailModal: React.FC<ClubEventDetailModalProps> = ({
   onClose,
   canManage,
   onEdit,
+  onDuplicate,
+  onNotify,
 }) => {
   const [activeMedia, setActiveMedia] = useState<'affiche' | 'photo'>('affiche');
   const [brokenMedia, setBrokenMedia] = useState<Record<string, boolean>>({});
@@ -217,7 +223,29 @@ export const ClubEventDetailModal: React.FC<ClubEventDetailModalProps> = ({
             </h2>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-2 shrink-0 flex-wrap justify-end">
+            {canManage && onNotify && (
+              <button
+                type="button"
+                onClick={() => onNotify(event)}
+                title="Envoyer une notification Push pour cet évènement"
+                className="min-h-[40px] px-3 py-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-200 hover:text-white text-xs font-bold flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap"
+              >
+                <Bell className="w-3.5 h-3.5 text-amber-400" />
+                <span>Notifier</span>
+              </button>
+            )}
+            {canManage && onDuplicate && (
+              <button
+                type="button"
+                onClick={() => onDuplicate(event)}
+                title="Copier cet évènement pour en créer un nouveau"
+                className="min-h-[40px] px-3 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-white text-xs font-bold flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap"
+              >
+                <Copy className="w-3.5 h-3.5 text-emerald-400" />
+                <span>Copier</span>
+              </button>
+            )}
             {canManage && (
               <button
                 type="button"
@@ -428,6 +456,7 @@ export const ClubEventDetailModal: React.FC<ClubEventDetailModalProps> = ({
 interface ClubEventFormModalProps {
   isOpen: boolean;
   initialEvent: ClubEvent | null; // null = création
+  isDuplicate?: boolean;
   availableCourseGroups?: string[];
   onClose: () => void;
   onSave: (event: Omit<ClubEvent, 'id'> & { id?: string }) => Promise<{
@@ -456,6 +485,7 @@ const GENERIC_DEFAULT_EVENT_LIEU = 'Complexe du Clos des Moines, Muzillac';
 export const ClubEventFormModal: React.FC<ClubEventFormModalProps> = ({
   isOpen,
   initialEvent,
+  isDuplicate = false,
   availableCourseGroups = [],
   onClose,
   onSave,
@@ -480,8 +510,13 @@ export const ClubEventFormModal: React.FC<ClubEventFormModalProps> = ({
   const [groupesConcernes, setGroupesConcernes] = useState<string[]>([]);
   const [actif, setActif] = useState(true);
 
+  const formRef = React.useRef<HTMLFormElement | null>(null);
+  const [editingEventId, setEditingEventId] = useState<string | undefined>(undefined);
+  const [isCopyDraft, setIsCopyDraft] = useState(false);
+  const [copyBannerMessage, setCopyBannerMessage] = useState<string | null>(null);
   const [compressingSlot, setCompressingSlot] = useState<'photo' | 'affiche' | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+  const [savingMode, setSavingMode] = useState<'save' | 'saveAndCopy' | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -492,6 +527,7 @@ export const ClubEventFormModal: React.FC<ClubEventFormModalProps> = ({
     setErrorMsg(null);
     setScriptNeeded(false);
     setConfirmDelete(false);
+    setSavingMode(null);
 
     if (initialEvent) {
       const existingLieu = (initialEvent.lieu || '').trim();
@@ -513,6 +549,18 @@ export const ClubEventFormModal: React.FC<ClubEventFormModalProps> = ({
       setActiviteSpeciale(initialEvent.activiteSpeciale || '');
       setGroupesConcernes(initialEvent.groupesConcernes || []);
       setActif(initialEvent.actif !== false);
+
+      if (isDuplicate) {
+        setEditingEventId(undefined);
+        setIsCopyDraft(true);
+        setCopyBannerMessage(
+          `Copie de « ${initialEvent.titre || 'évènement'} » — modifiez les éléments nécessaires puis publiez.`
+        );
+      } else {
+        setEditingEventId(initialEvent.id);
+        setIsCopyDraft(false);
+        setCopyBannerMessage(null);
+      }
     } else {
       const todayIso = new Date().toISOString().slice(0, 10);
       setTitre('');
@@ -532,8 +580,11 @@ export const ClubEventFormModal: React.FC<ClubEventFormModalProps> = ({
       setActiviteSpeciale('');
       setGroupesConcernes([]);
       setActif(true);
+      setEditingEventId(undefined);
+      setIsCopyDraft(false);
+      setCopyBannerMessage(null);
     }
-  }, [isOpen, initialEvent]);
+  }, [isOpen, initialEvent, isDuplicate]);
 
   const targetWeekdayLabel = React.useMemo(() => {
     if (!dateDebutIso) return null;
@@ -579,8 +630,20 @@ export const ClubEventFormModal: React.FC<ClubEventFormModalProps> = ({
     }
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSwitchToCopy = () => {
+    const sourceLabel = titre.trim() || initialEvent?.titre || 'évènement';
+    setEditingEventId(undefined);
+    setIsCopyDraft(true);
+    setConfirmDelete(false);
+    setErrorMsg(null);
+    setScriptNeeded(false);
+    setCopyBannerMessage(
+      `Copie de « ${sourceLabel} » — vous êtes sur la copie, modifiez les éléments nécessaires puis publiez.`
+    );
+    formRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const submitEvent = async (stayOnCopy: boolean) => {
     setErrorMsg(null);
     setScriptNeeded(false);
 
@@ -594,9 +657,10 @@ export const ClubEventFormModal: React.FC<ClubEventFormModalProps> = ({
     }
 
     setIsSaving(true);
+    setSavingMode(stayOnCopy ? 'saveAndCopy' : 'save');
     try {
       const res = await onSave({
-        id: initialEvent?.id,
+        id: editingEventId,
         titre: titre.trim(),
         type: type || 'Animation',
         dateDebut: fromHtmlDateInput(dateDebutIso),
@@ -618,20 +682,34 @@ export const ClubEventFormModal: React.FC<ClubEventFormModalProps> = ({
       if (!res.success) {
         setErrorMsg(res.error || "Erreur lors de l'enregistrement.");
         setScriptNeeded(Boolean(res.scriptUpdateNeeded));
+      } else if (stayOnCopy) {
+        setEditingEventId(undefined);
+        setIsCopyDraft(true);
+        setConfirmDelete(false);
+        setCopyBannerMessage(
+          `Évènement « ${titre.trim()} » enregistré ! Vous êtes maintenant sur sa copie : modifiez les éléments nécessaires puis publiez.`
+        );
+        formRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
       } else {
         onClose();
       }
     } finally {
       setIsSaving(false);
+      setSavingMode(null);
     }
   };
 
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    void submitEvent(false);
+  };
+
   const handleDelete = async () => {
-    if (!initialEvent?.id || !onDelete) return;
+    if (!editingEventId || !onDelete) return;
     setIsDeleting(true);
     setErrorMsg(null);
     try {
-      const res = await onDelete(initialEvent.id);
+      const res = await onDelete(editingEventId);
       if (!res.success) {
         setErrorMsg(res.error || "Impossible de supprimer cet évènement.");
         setScriptNeeded(Boolean(res.scriptUpdateNeeded));
@@ -656,29 +734,54 @@ export const ClubEventFormModal: React.FC<ClubEventFormModalProps> = ({
       >
         {/* Header */}
         <div className="shrink-0 p-4 sm:p-5 border-b border-[#252b37] bg-[#181d26] flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-3 min-w-0">
             <div className="w-10 h-10 rounded-xl bg-emerald-600/20 border border-emerald-500/40 text-emerald-400 flex items-center justify-center shrink-0">
-              <Sparkles className="w-5 h-5" />
+              {isCopyDraft ? <Copy className="w-5 h-5" /> : <Sparkles className="w-5 h-5" />}
             </div>
-            <div>
-              <h2 className="font-heading font-black text-white text-base sm:text-lg">
-                {initialEvent ? "Modifier l'évènement" : 'Nouvelle animation / évènement'}
+            <div className="min-w-0">
+              <h2 className="font-heading font-black text-white text-base sm:text-lg truncate">
+                {editingEventId
+                  ? "Modifier l'évènement"
+                  : isCopyDraft
+                    ? 'Nouvel évènement (copie)'
+                    : 'Nouvelle animation / évènement'}
               </h2>
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Fermer le formulaire"
-            className="w-10 h-10 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-300 flex items-center justify-center transition cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            {editingEventId && (
+              <button
+                type="button"
+                onClick={handleSwitchToCopy}
+                disabled={isSaving || isDeleting}
+                title="Copier cet évènement et rester sur la copie"
+                className="min-h-[40px] px-3 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-white text-xs font-bold flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap disabled:opacity-50"
+              >
+                <Copy className="w-3.5 h-3.5 text-emerald-400" />
+                <span>Copier</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Fermer le formulaire"
+              className="w-10 h-10 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-300 flex items-center justify-center transition cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
         {/* Formulaire */}
-        <form onSubmit={handleSubmit} className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-6 space-y-4 text-xs">
+        <form ref={formRef} onSubmit={handleSubmit} className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-6 space-y-4 text-xs">
+          {copyBannerMessage && (
+            <div className="p-3.5 rounded-2xl bg-emerald-500/10 border border-emerald-500/35 text-emerald-200 flex items-start gap-2">
+              <Copy className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+              <span>{copyBannerMessage}</span>
+            </div>
+          )}
+
           {errorMsg && (
             <div className="p-3.5 rounded-2xl bg-rose-500/10 border border-rose-500/35 text-rose-200 flex flex-col gap-2">
               <div className="flex items-start gap-2">
@@ -1095,7 +1198,7 @@ export const ClubEventFormModal: React.FC<ClubEventFormModalProps> = ({
 
           {/* Actions bas de modale */}
           <div className="pt-3 border-t border-[#252b37] flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-between gap-2.5">
-            {initialEvent && onDelete ? (
+            {editingEventId && onDelete ? (
               confirmDelete ? (
                 <div className="flex items-center gap-2">
                   <button
@@ -1129,21 +1232,41 @@ export const ClubEventFormModal: React.FC<ClubEventFormModalProps> = ({
               <div />
             )}
 
-            <div className="flex items-center gap-2.5 justify-end">
+            <div className="flex flex-wrap items-center gap-2 justify-end">
               <button
                 type="button"
                 onClick={onClose}
                 className="min-h-[44px] px-4 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-bold cursor-pointer"
               >
-                Annuler
+                Fermer
+              </button>
+              <button
+                type="button"
+                onClick={() => void submitEvent(true)}
+                disabled={isSaving || compressingSlot !== null}
+                title="Enregistrer cet évènement et rester sur une nouvelle copie pour en créer un autre"
+                className="min-h-[44px] px-3.5 py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-200 font-bold flex items-center justify-center gap-1.5 transition cursor-pointer disabled:opacity-50 whitespace-nowrap"
+              >
+                {savingMode === 'saveAndCopy' ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Copy className="w-4 h-4" />
+                )}
+                <span>{editingEventId ? 'Enregistrer & copier' : 'Publier & copier'}</span>
               </button>
               <button
                 type="submit"
                 disabled={isSaving || compressingSlot !== null}
                 className="min-h-[44px] px-5 py-2 rounded-xl bg-gradient-to-r from-emerald-600 to-emerald-500 hover:brightness-110 text-white font-black flex items-center justify-center gap-2 shadow-lg shadow-emerald-950/50 transition cursor-pointer disabled:opacity-50 whitespace-nowrap"
               >
-                {isSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
-                <span>{initialEvent ? 'Enregistrer' : "Publier l'évènement"}</span>
+                {savingMode === 'save' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
+                <span>
+                  {editingEventId
+                    ? 'Enregistrer'
+                    : isCopyDraft
+                      ? 'Publier la copie'
+                      : "Publier l'évènement"}
+                </span>
               </button>
             </div>
           </div>

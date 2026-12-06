@@ -1,15 +1,21 @@
 import {
+  dispatchPersonalizedPushBatch,
   dispatchPushNotifications,
+  extractProvidedPushCredential,
   fetchSubscriptionsFromSheet,
-  verifyPushAdminAuth,
+  verifySecretOrToken,
 } from '../server/pushService.ts';
 
 export default async function handler(req: any, res: any) {
   res.setHeader('Cache-Control', 'no-store');
 
-  const authCheck = verifyPushAdminAuth(req.headers?.authorization, req.headers?.['x-push-secret']);
-  if (!authCheck.ok) {
-    res.status(authCheck.status).json({ success: false, error: authCheck.error });
+  const cred = extractProvidedPushCredential(
+    req.headers?.authorization,
+    req.headers?.['x-push-secret']
+  );
+  const auth = verifySecretOrToken(cred);
+  if (!auth.ok || !auth.tier) {
+    res.status(auth.status).json({ success: false, error: auth.error });
     return;
   }
 
@@ -23,6 +29,7 @@ export default async function handler(req: any, res: any) {
       });
       res.status(200).json({
         success: true,
+        tier: auth.tier,
         totalSubscribers: subs.length,
         byRole,
       });
@@ -42,14 +49,65 @@ export default async function handler(req: any, res: any) {
 
   try {
     const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : req.body || {};
+
+    // Mode 1 : Envoi groupé personnalisé (ex: convocations individuelles par joueur)
+    if (Array.isArray(body.messages) && body.messages.length > 0) {
+      if (auth.tier === 'capitaine') {
+        const hasInvalid = body.messages.some(
+          (m: any) => !Array.isArray(m?.targetLicences) || m.targetLicences.length === 0
+        );
+        if (hasInvalid) {
+          res.status(403).json({
+            success: false,
+            error: 'Un capitaine ne peut notifier que des joueurs ciblés par licence.',
+          });
+          return;
+        }
+      }
+      const result = await dispatchPersonalizedPushBatch(body.messages);
+      res.status(200).json(result);
+      return;
+    }
+
+    // Mode 2 : Envoi classique ciblé par rôle / licences / topics
+    const targetLicences = Array.isArray(body.targetLicences) ? body.targetLicences : undefined;
+    const targetRole = typeof body.targetRole === 'string' ? body.targetRole.trim().toLowerCase() : 'all';
+
+    if (auth.tier === 'capitaine') {
+      if (!targetLicences || targetLicences.length === 0) {
+        res.status(403).json({
+          success: false,
+          error:
+            'En mode Capitaine, sélectionnez une rencontre ou une équipe (licences ciblées obligatoires).',
+        });
+        return;
+      }
+      if (['admin', 'bureau', 'prof'].includes(targetRole)) {
+        res.status(403).json({
+          success: false,
+          error: 'Un capitaine ne peut pas cibler ce rôle.',
+        });
+        return;
+      }
+    }
+
+    if (auth.tier === 'prof' && targetRole === 'admin') {
+      res.status(403).json({
+        success: false,
+        error: 'Ciblage réservé à l’administrateur.',
+      });
+      return;
+    }
+
     const result = await dispatchPushNotifications({
       title: body.title,
       body: body.body,
       url: body.url,
       tag: body.tag,
-      targetRole: body.targetRole,
-      targetLicences: Array.isArray(body.targetLicences) ? body.targetLicences : undefined,
+      targetRole: auth.tier === 'capitaine' ? 'all' : targetRole,
+      targetLicences,
       targetTopics: Array.isArray(body.targetTopics) ? body.targetTopics : undefined,
+      bypassTopicFilter: Boolean(body.bypassTopicFilter),
     });
     res.status(200).json(result);
   } catch (err: any) {

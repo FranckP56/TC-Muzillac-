@@ -27,7 +27,7 @@ import { ReglesFftModal } from './components/ReglesFftModal';
 import { AttestationModal } from './components/AttestationModal';
 import { RelanceModal } from './components/RelanceModal';
 import { PartenairesTab } from './components/PartenairesTab';
-import { PushNotificationsModal } from './components/PushNotificationsModal';
+import { PushNotificationsModal, PushInitialPresetTarget } from './components/PushNotificationsModal';
 import { PwaUpdateBanner } from './components/PwaUpdateBanner';
 import { usePWAUpdate } from './hooks/usePWAUpdate';
 import { usePushNotifications } from './hooks/usePushNotifications';
@@ -327,6 +327,12 @@ export default function App() {
   const [attestationAdherent, setAttestationAdherent] = useState<Adherent | null>(null);
   const [relanceAdherent, setRelanceAdherent] = useState<Adherent | null>(null);
   const [isPushModalOpen, setIsPushModalOpen] = useState(false);
+  const [pushPresetTarget, setPushPresetTarget] = useState<PushInitialPresetTarget | null>(null);
+
+  const openPushModalWithPreset = useCallback((preset?: PushInitialPresetTarget | null) => {
+    setPushPresetTarget(preset || null);
+    setIsPushModalOpen(true);
+  }, []);
 
   const verifiedAdherentNomPrenom = useMemo(() => {
     const target = (adherentSession?.verifiedLicence || '').trim().toUpperCase().replace(/[\s\-\.]+/g, '');
@@ -346,6 +352,7 @@ export default function App() {
     userRole,
     licence: adherentSession?.verifiedLicence,
     nomPrenom: verifiedAdherentNomPrenom,
+    adherentSession,
   });
 
   useEffect(() => {
@@ -1118,6 +1125,7 @@ export default function App() {
               setModalRencontresList(list || null);
             }}
             onOpenSondageModal={(r) => setSelectedRencontreForSondage(r)}
+            onOpenPushModal={(preset) => openPushModalWithPreset(preset)}
             onUpdateMatchHour={handleUpdateMatchHour}
             userRole={userRole}
             saison={saison}
@@ -1247,6 +1255,9 @@ export default function App() {
           <MonEspaceTab
             adherents={adherents}
             rencontres={rencontres}
+            courses={courseGroups}
+            datesCalendrier={datesCalendrier}
+            events={clubEvents}
             clubInfo={clubInfo}
             saison={saison}
             gasUrl={gasUrl}
@@ -1330,6 +1341,10 @@ export default function App() {
           userRole={userRole}
           clubInfo={clubInfo}
           capitaines={capitaines}
+          staffPushToken={push.staffPushToken}
+          onSendPersonalizedPush={push.sendStaffPush}
+          onAuthenticatePushSecret={push.authenticateStaffWithSecret}
+          onOpenPushModal={() => openPushModalWithPreset({ openTab: 'envoyer' })}
         />
       )}
 
@@ -1495,17 +1510,25 @@ export default function App() {
         totalLicencies={licenciesActive.length}
         onRefresh={() => handleLoadFromRealFile(false)}
         isRefreshing={isLoadingFile}
-        onOpenPushModal={() => setIsPushModalOpen(true)}
+        onOpenPushModal={() => openPushModalWithPreset(null)}
         isPushSubscribed={push.isSubscribed}
       />
 
       {/* 6. MODALE NOTIFICATIONS WEB PUSH & CONFIGURATION VAPID / VERCEL */}
       <PushNotificationsModal
         isOpen={isPushModalOpen}
-        onClose={() => setIsPushModalOpen(false)}
+        onClose={() => {
+          setIsPushModalOpen(false);
+          setPushPresetTarget(null);
+        }}
         userRole={userRole}
         licence={adherentSession?.verifiedLicence}
         nomPrenom={verifiedAdherentNomPrenom}
+        adherentSession={adherentSession}
+        adherents={adherents}
+        rencontres={rencontres}
+        courseGroups={courseGroups}
+        initialPreset={pushPresetTarget}
         isSupported={push.isSupported}
         isIOSNeedsInstall={push.isIOSNeedsInstall}
         isInsideIframe={push.isInsideIframe}
@@ -1514,12 +1537,25 @@ export default function App() {
         isSubscribed={push.isSubscribed}
         serverConfigured={push.serverConfigured}
         hasAdminSecret={push.hasAdminSecret}
+        topics={push.topics}
         isBusy={push.isBusy}
         error={push.error}
         onClearError={push.clearError}
         onSubscribe={push.subscribe}
         onUnsubscribe={push.unsubscribe}
+        onUpdateTopics={push.updateTopics}
         onRefreshStatus={push.refreshStatus}
+        staffPushToken={push.staffPushToken}
+        staffPushTier={push.staffPushTier}
+        staffCaptainTeams={push.staffCaptainTeams}
+        staffAuthNom={push.staffAuthNom}
+        staffPushError={push.staffPushError}
+        isAuthenticatingStaff={push.isAuthenticatingStaff}
+        onAuthenticateWithSecret={push.authenticateStaffWithSecret}
+        onAuthenticateFromSession={push.authenticateStaffFromAdherentSession}
+        onClearStaffAuth={push.clearStaffAuth}
+        onSendStaffPush={push.sendStaffPush}
+        onIssueDelegatedPass={push.issueDelegatedPass}
         needRefresh={pwaUpdate.needRefresh}
         isCheckingUpdate={pwaUpdate.isChecking}
         onCheckUpdate={pwaUpdate.checkForUpdate}

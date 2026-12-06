@@ -24,8 +24,18 @@ import {
   RefreshCw,
   ArrowLeft,
   CreditCard,
+  Bell,
+  Send,
 } from 'lucide-react';
-import { Adherent, AdherentSession, ClubInfo, Rencontre } from '../types/tennis';
+import {
+  Adherent,
+  AdherentSession,
+  ClubEvent,
+  ClubInfo,
+  CourseGroupSchedule,
+  DatesCalendrierMap,
+  Rencontre,
+} from '../types/tennis';
 import { getEffectiveMatchDate } from '../utils/competitionFormats';
 import {
   getSeasonExpirationLabel,
@@ -43,6 +53,13 @@ import {
 } from '../utils/attestationUtils';
 import { parseDateToJs } from '../utils/dateUtils';
 import { getEffectiveMatchVenueInfo } from '../utils/matchScheduling';
+import { toFrDateKey } from '../utils/courseSchedule';
+import {
+  findMatchingCourseGroupsForAdherent,
+  getUpcomingCourseSessionsForAdherent,
+  hasAssignedCourseGroup,
+} from '../utils/pushTargeting';
+import { safeParsePushJsonResponse } from '../hooks/usePushNotifications';
 import { AttestationDocument } from './AttestationDocument';
 
 type EspaceSubTab = 'fiche' | 'attestation' | 'convocations';
@@ -58,6 +75,9 @@ interface MonEspaceTabProps {
   onUpdateMinorParentLocal: (licence: string, representantLegal: string) => void;
   onRefreshData?: () => Promise<void> | void;
   isLoadingData?: boolean;
+  courses?: CourseGroupSchedule[];
+  datesCalendrier?: DatesCalendrierMap;
+  events?: ClubEvent[];
 }
 
 interface PlayerConvocationItem {
@@ -89,6 +109,9 @@ export const MonEspaceTab: React.FC<MonEspaceTabProps> = ({
   onUpdateMinorParentLocal,
   onRefreshData,
   isLoadingData = false,
+  courses = [],
+  datesCalendrier,
+  events = [],
 }) => {
   // Étapes d'authentification
   const [licenceInput, setLicenceInput] = useState<string>('');
@@ -117,6 +140,17 @@ export const MonEspaceTab: React.FC<MonEspaceTabProps> = ({
   const [isGeneratingPdf, setIsGeneratingPdf] = useState<boolean>(false);
   const [pdfFeedback, setPdfFeedback] = useState<string | null>(null);
   const [showPastConvocations, setShowPastConvocations] = useState<boolean>(false);
+
+  // Signalement d'absence au cours (réservé aux adhérents affectés à un groupe de cours)
+  const [showAbsenceForm, setShowAbsenceForm] = useState<boolean>(false);
+  const [selectedCourseDateFr, setSelectedCourseDateFr] = useState<string>('');
+  const [customAbsenceIsoDate, setCustomAbsenceIsoDate] = useState<string>('');
+  const [absenceMotif, setAbsenceMotif] = useState<string>('');
+  const [isSendingAbsence, setIsSendingAbsence] = useState<boolean>(false);
+  const [absenceFeedback, setAbsenceFeedback] = useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
 
   // Décompte anti-spam renvoi de code
   useEffect(() => {
@@ -188,7 +222,124 @@ export const MonEspaceTab: React.FC<MonEspaceTabProps> = ({
     setParentInput(activeProfile?.representantLegal || '');
     setParentFeedback(null);
     setPdfFeedback(null);
+    setAbsenceFeedback(null);
+    setShowAbsenceForm(false);
+    setAbsenceMotif('');
   }, [activeProfile?.id, activeProfile?.licence, activeProfile?.representantLegal]);
+
+  const isAssignedToCourse = useMemo(
+    () => hasAssignedCourseGroup(activeProfile),
+    [activeProfile]
+  );
+
+  const matchedCourseGroups = useMemo(
+    () => findMatchingCourseGroupsForAdherent(activeProfile, courses),
+    [activeProfile, courses]
+  );
+
+  const upcomingCourseSessions = useMemo(
+    () =>
+      getUpcomingCourseSessionsForAdherent(
+        activeProfile,
+        courses,
+        datesCalendrier,
+        events,
+        8
+      ),
+    [activeProfile, courses, datesCalendrier, events]
+  );
+
+  useEffect(() => {
+    if (upcomingCourseSessions.length > 0) {
+      setSelectedCourseDateFr(upcomingCourseSessions[0].dateFr);
+    } else {
+      setSelectedCourseDateFr('__custom__');
+      setCustomAbsenceIsoDate(new Date().toISOString().slice(0, 10));
+    }
+  }, [upcomingCourseSessions, activeProfile?.id]);
+
+  const handleSendCourseAbsence = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!session || !activeProfile || !isAssignedToCourse) return;
+    setAbsenceFeedback(null);
+
+    let dateCoursFr = selectedCourseDateFr;
+    let heureDebut = '';
+    let groupeNom = matchedCourseGroups[0]?.groupeNom || activeProfile.groupeEnseignement;
+
+    if (selectedCourseDateFr === '__custom__') {
+      if (!customAbsenceIsoDate) {
+        setAbsenceFeedback({
+          type: 'error',
+          message: 'Veuillez sélectionner une date de cours.',
+        });
+        return;
+      }
+      const parsed = new Date(`${customAbsenceIsoDate}T12:00:00`);
+      if (isNaN(parsed.getTime())) {
+        setAbsenceFeedback({ type: 'error', message: 'Date invalide.' });
+        return;
+      }
+      dateCoursFr = toFrDateKey(parsed);
+      heureDebut = matchedCourseGroups[0]?.heureDebut || '';
+    } else {
+      const matchedOpt = upcomingCourseSessions.find(
+        (s) => s.dateFr === selectedCourseDateFr
+      );
+      if (matchedOpt) {
+        heureDebut = matchedOpt.heureDebut;
+        groupeNom = matchedOpt.groupeNom;
+      }
+    }
+
+    setIsSendingAbsence(true);
+    try {
+      const res = await fetch('/api/push-absence', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mode: 'course_absence',
+          adherentSessionToken: session.sessionToken,
+          adherentLicence: activeProfile.licence,
+          dateCours: dateCoursFr,
+          heureDebut,
+          groupeNom,
+          motif: absenceMotif.trim(),
+        }),
+      });
+      const data = await safeParsePushJsonResponse(res);
+      if (!res.ok || !data?.success) {
+        throw new Error(
+          data?.error || "Impossible d'envoyer le signalement d'absence."
+        );
+      }
+
+      const teacherLabel =
+        Array.isArray(data.teacherNames) && data.teacherNames.length > 0
+          ? data.teacherNames.join(', ')
+          : "l'enseignant";
+
+      if (Number(data.sent || 0) > 0) {
+        setAbsenceFeedback({
+          type: 'success',
+          message: `Absence transmise par notification à ${teacherLabel} et au Bureau (${data.sent} appareil(s) notifié(s)).`,
+        });
+      } else {
+        setAbsenceFeedback({
+          type: 'success',
+          message: `Absence enregistrée pour le ${dateCoursFr}. Remarque : aucun appareil enseignant/bureau n'a encore activé les notifications Push sur l'app.`,
+        });
+      }
+      setAbsenceMotif('');
+    } catch (err: any) {
+      setAbsenceFeedback({
+        type: 'error',
+        message: err?.message || "Erreur lors de l'envoi du signalement.",
+      });
+    } finally {
+      setIsSendingAbsence(false);
+    }
+  };
 
   const pricing = useMemo(() => {
     if (!activeProfile) return null;
@@ -1074,6 +1225,21 @@ export const MonEspaceTab: React.FC<MonEspaceTabProps> = ({
                     {activeProfile.groupeEnseignement || 'Pratique libre'}
                   </dd>
                 </div>
+                {isAssignedToCourse && matchedCourseGroups.length > 0 && (
+                  <div className="flex justify-between gap-4">
+                    <dt className="text-zinc-400">Créneau &amp; Enseignant</dt>
+                    <dd className="text-zinc-200 text-right text-xs">
+                      {matchedCourseGroups
+                        .map(
+                          (cg) =>
+                            `${cg.jour} ${cg.heureDebut}${cg.heureFin ? `-${cg.heureFin}` : ''}${
+                              cg.enseignants?.length ? ` (${cg.enseignants.join(', ')})` : ''
+                            }`
+                        )
+                        .join(' · ')}
+                    </dd>
+                  </div>
+                )}
                 {activeProfile.badge && (
                   <div className="flex justify-between gap-4">
                     <dt className="text-zinc-400">Badge d&apos;accès courts</dt>
@@ -1099,6 +1265,137 @@ export const MonEspaceTab: React.FC<MonEspaceTabProps> = ({
                   </div>
                 )}
               </dl>
+
+              {isAssignedToCourse && (
+                <div className="pt-3 border-t border-zinc-800/80 space-y-3">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <span className="text-xs font-bold text-zinc-300 flex items-center gap-1.5">
+                      <Bell className="w-3.5 h-3.5 text-orange-400" />
+                      <span>Absence à un cours</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowAbsenceForm((v) => !v);
+                        setAbsenceFeedback(null);
+                      }}
+                      className="px-3 py-1.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-100 text-xs font-bold transition cursor-pointer"
+                    >
+                      {showAbsenceForm ? 'Fermer' : 'Prévenir mon prof & le Bureau'}
+                    </button>
+                  </div>
+
+                  {showAbsenceForm && (
+                    <form
+                      onSubmit={handleSendCourseAbsence}
+                      className="p-3.5 rounded-2xl bg-[#0b0e14] border border-[#2b3342] space-y-3"
+                    >
+                      <p className="text-[11px] text-zinc-400 leading-relaxed">
+                        Envoie une alerte Push immédiate à votre enseignant(e) ainsi qu&apos;aux membres du Bureau.
+                      </p>
+
+                      <div>
+                        <label className="text-[11px] font-bold text-zinc-300 block mb-1">
+                          Séance concernée
+                        </label>
+                        <select
+                          value={selectedCourseDateFr}
+                          onChange={(e) => setSelectedCourseDateFr(e.target.value)}
+                          className="w-full px-3 py-2 rounded-xl bg-[#141820] border border-zinc-700 text-white text-xs focus:border-[#FF6D00] outline-none cursor-pointer"
+                        >
+                          {upcomingCourseSessions.map((sess) => (
+                            <option key={`${sess.dateFr}-${sess.groupeNom}`} value={sess.dateFr}>
+                              {sess.label}
+                              {sess.replacedByEventTitle
+                                ? ` (Animation : ${sess.replacedByEventTitle})`
+                                : ''}
+                            </option>
+                          ))}
+                          <option value="__custom__">Autre date...</option>
+                        </select>
+                      </div>
+
+                      {selectedCourseDateFr === '__custom__' && (
+                        <div>
+                          <label className="text-[11px] font-bold text-zinc-300 block mb-1">
+                            Choisir la date
+                          </label>
+                          <input
+                            type="date"
+                            value={customAbsenceIsoDate}
+                            onChange={(e) => setCustomAbsenceIsoDate(e.target.value)}
+                            className="w-full px-3 py-2 rounded-xl bg-[#141820] border border-zinc-700 text-white text-xs focus:border-[#FF6D00] outline-none"
+                          />
+                        </div>
+                      )}
+
+                      <div className="space-y-1.5">
+                        <label className="text-[11px] font-bold text-zinc-300 block">
+                          Motif (optionnel)
+                        </label>
+                        <div className="flex flex-wrap gap-1.5">
+                          {['Maladie', 'Empêchement familial', 'Travail / Scolaire', 'Blessure'].map(
+                            (preset) => (
+                              <button
+                                key={preset}
+                                type="button"
+                                onClick={() =>
+                                  setAbsenceMotif((prev) => (prev === preset ? '' : preset))
+                                }
+                                className={`px-2 py-1 rounded-lg text-[10px] font-bold border transition cursor-pointer ${
+                                  absenceMotif === preset
+                                    ? 'bg-[#E65100]/25 border-[#E65100] text-orange-200'
+                                    : 'bg-[#141820] border-zinc-700 text-zinc-400 hover:text-zinc-200'
+                                }`}
+                              >
+                                {preset}
+                              </button>
+                            )
+                          )}
+                        </div>
+                        <input
+                          type="text"
+                          value={absenceMotif}
+                          onChange={(e) => setAbsenceMotif(e.target.value)}
+                          maxLength={120}
+                          placeholder="Précision courte (facultatif)"
+                          className="w-full px-3 py-2 rounded-xl bg-[#141820] border border-zinc-700 text-white text-xs focus:border-[#FF6D00] outline-none"
+                        />
+                      </div>
+
+                      {absenceFeedback && (
+                        <div
+                          className={`p-2.5 rounded-xl border text-[11px] flex items-start gap-2 ${
+                            absenceFeedback.type === 'success'
+                              ? 'bg-emerald-950/40 border-emerald-500/40 text-emerald-200'
+                              : 'bg-rose-950/40 border-rose-500/40 text-rose-200'
+                          }`}
+                        >
+                          {absenceFeedback.type === 'success' ? (
+                            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                          ) : (
+                            <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+                          )}
+                          <span>{absenceFeedback.message}</span>
+                        </div>
+                      )}
+
+                      <button
+                        type="submit"
+                        disabled={isSendingAbsence}
+                        className="w-full min-h-[40px] px-4 py-2 rounded-xl bg-gradient-to-r from-[#BF360C] to-[#E65100] hover:brightness-110 text-white font-black text-xs flex items-center justify-center gap-2 transition cursor-pointer disabled:opacity-50"
+                      >
+                        <Send className="w-3.5 h-3.5" />
+                        <span>
+                          {isSendingAbsence
+                            ? 'Envoi en cours...'
+                            : 'Envoyer l’alerte d’absence (Prof + Bureau)'}
+                        </span>
+                      </button>
+                    </form>
+                  )}
+                </div>
+              )}
             </div>
 
             <div className="pt-3 border-t border-zinc-800/80 flex flex-wrap gap-2">
@@ -1371,7 +1668,12 @@ export const MonEspaceTab: React.FC<MonEspaceTabProps> = ({
                   </h2>
 
                   {upcomingConvocations.map((item) => (
-                    <ConvocationCard key={item.rencontre.id} item={item} />
+                    <ConvocationCard
+                      key={item.rencontre.id}
+                      item={item}
+                      sessionToken={session.sessionToken}
+                      adherentLicence={activeProfile.licence}
+                    />
                   ))}
                 </div>
               )}
@@ -1391,7 +1693,12 @@ export const MonEspaceTab: React.FC<MonEspaceTabProps> = ({
                   {showPastConvocations && (
                     <div className="space-y-3">
                       {pastConvocations.map((item) => (
-                        <ConvocationCard key={item.rencontre.id} item={item} />
+                        <ConvocationCard
+                          key={item.rencontre.id}
+                          item={item}
+                          sessionToken={session.sessionToken}
+                          adherentLicence={activeProfile.licence}
+                        />
                       ))}
                     </div>
                   )}
@@ -1405,9 +1712,61 @@ export const MonEspaceTab: React.FC<MonEspaceTabProps> = ({
   );
 };
 
-const ConvocationCard: React.FC<{ item: PlayerConvocationItem }> = ({ item }) => {
+const ConvocationCard: React.FC<{
+  item: PlayerConvocationItem;
+  sessionToken?: string;
+  adherentLicence?: string;
+}> = ({ item, sessionToken, adherentLicence }) => {
   const { rencontre: r } = item;
   const capitaineNom = [r.prenomCapitaine, r.nomCapitaine].filter(Boolean).join(' ').trim();
+  const [showUnavailForm, setShowUnavailForm] = useState(false);
+  const [unavailMotif, setUnavailMotif] = useState('');
+  const [sendingUnavail, setSendingUnavail] = useState(false);
+  const [unavailFeedback, setUnavailFeedback] = useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
+
+  const handleSendMatchUnavail = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!sessionToken || !adherentLicence) return;
+    setSendingUnavail(true);
+    setUnavailFeedback(null);
+    try {
+      const res = await fetch('/api/push-absence', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mode: 'match_unavailable',
+          adherentSessionToken: sessionToken,
+          adherentLicence,
+          rencontreId: r.id,
+          equipeLabel: r.numeroEquipe,
+          dateRencontre: item.dateDisplay,
+          motif: unavailMotif.trim(),
+        }),
+      });
+      const data = await safeParsePushJsonResponse(res);
+      if (!res.ok || !data?.success) {
+        throw new Error(data?.error || "Impossible d'envoyer l'alerte au capitaine.");
+      }
+      setUnavailFeedback({
+        type: 'success',
+        message:
+          Number(data.sent || 0) > 0
+            ? `Capitaine notifié par Push (${data.sent} appareil(s)).`
+            : `Empêchement transmis (le capitaine n'a pas encore activé les notifications Push sur son appareil — pensez aussi au SMS).`,
+      });
+      setUnavailMotif('');
+    } catch (err: any) {
+      setUnavailFeedback({
+        type: 'error',
+        message: err?.message || 'Erreur lors de la notification.',
+      });
+    } finally {
+      setSendingUnavail(false);
+    }
+  };
 
   return (
     <div
@@ -1496,41 +1855,90 @@ const ConvocationCard: React.FC<{ item: PlayerConvocationItem }> = ({ item }) =>
       </div>
 
       {/* Coéquipiers & Capitaine */}
-      <div className="pt-3 border-t border-zinc-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-        <div className="flex items-start gap-2 text-zinc-300 min-w-0">
-          <Users className="w-4 h-4 text-zinc-400 shrink-0 mt-0.5" />
-          <div className="min-w-0">
-            <span className="text-zinc-400">Équipe convoquée : </span>
-            <span className="text-zinc-200">
-              {item.teammates.map((t) => `${t.nomPrenom} (${t.poste})`).join(' · ')}
-            </span>
+      <div className="pt-3 border-t border-zinc-800/80 space-y-3 text-xs">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-2 text-zinc-300 min-w-0">
+            <Users className="w-4 h-4 text-zinc-400 shrink-0 mt-0.5" />
+            <div className="min-w-0">
+              <span className="text-zinc-400">Équipe convoquée : </span>
+              <span className="text-zinc-200">
+                {item.teammates.map((t) => `${t.nomPrenom} (${t.poste})`).join(' · ')}
+              </span>
+            </div>
           </div>
+
+          {capitaineNom && (
+            <div className="flex items-center gap-2 shrink-0 flex-wrap">
+              <span className="text-zinc-400">
+                Cap. <strong className="text-zinc-200">{capitaineNom}</strong>
+              </span>
+              {r.portableCapitaine && (
+                <>
+                  <a
+                    href={`tel:${r.portableCapitaine.replace(/\s+/g, '')}`}
+                    className="min-h-[36px] px-2.5 py-1 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-bold inline-flex items-center gap-1 transition"
+                  >
+                    <Phone className="w-3.5 h-3.5 text-emerald-400" />
+                    <span>Appeler</span>
+                  </a>
+                  <a
+                    href={`sms:${r.portableCapitaine.replace(/\s+/g, '')}`}
+                    className="min-h-[36px] px-2.5 py-1 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-bold inline-flex items-center gap-1 transition"
+                  >
+                    <MessageSquare className="w-3.5 h-3.5 text-orange-400" />
+                    <span>SMS</span>
+                  </a>
+                </>
+              )}
+              {!item.isPast && sessionToken && adherentLicence && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowUnavailForm((v) => !v);
+                    setUnavailFeedback(null);
+                  }}
+                  className="min-h-[36px] px-2.5 py-1 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 text-amber-200 font-bold inline-flex items-center gap-1 transition cursor-pointer"
+                >
+                  <Bell className="w-3.5 h-3.5" />
+                  <span>Empêchement (Push)</span>
+                </button>
+              )}
+            </div>
+          )}
         </div>
 
-        {capitaineNom && (
-          <div className="flex items-center gap-2 shrink-0 flex-wrap">
-            <span className="text-zinc-400">
-              Cap. <strong className="text-zinc-200">{capitaineNom}</strong>
-            </span>
-            {r.portableCapitaine && (
-              <>
-                <a
-                  href={`tel:${r.portableCapitaine.replace(/\s+/g, '')}`}
-                  className="min-h-[36px] px-2.5 py-1 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-bold inline-flex items-center gap-1 transition"
-                >
-                  <Phone className="w-3.5 h-3.5 text-emerald-400" />
-                  <span>Appeler</span>
-                </a>
-                <a
-                  href={`sms:${r.portableCapitaine.replace(/\s+/g, '')}`}
-                  className="min-h-[36px] px-2.5 py-1 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-bold inline-flex items-center gap-1 transition"
-                >
-                  <MessageSquare className="w-3.5 h-3.5 text-orange-400" />
-                  <span>SMS</span>
-                </a>
-              </>
-            )}
-          </div>
+        {showUnavailForm && !item.isPast && sessionToken && adherentLicence && (
+          <form
+            onSubmit={handleSendMatchUnavail}
+            className="p-3 rounded-2xl bg-[#0b0e14] border border-zinc-800 flex flex-col sm:flex-row sm:items-center gap-2"
+          >
+            <input
+              type="text"
+              value={unavailMotif}
+              onChange={(e) => setUnavailMotif(e.target.value)}
+              maxLength={120}
+              placeholder="Motif court pour le capitaine (optionnel)..."
+              className="flex-1 px-3 py-2 rounded-xl bg-[#141820] border border-zinc-700 text-white text-xs focus:border-[#FF6D00] outline-none"
+            />
+            <button
+              type="submit"
+              disabled={sendingUnavail}
+              className="min-h-[36px] px-3.5 py-1.5 rounded-xl bg-[#E65100] hover:brightness-110 text-white font-black text-xs flex items-center justify-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-50"
+            >
+              <Send className="w-3.5 h-3.5" />
+              <span>{sendingUnavail ? 'Envoi...' : 'Prévenir le capitaine'}</span>
+            </button>
+          </form>
+        )}
+
+        {unavailFeedback && (
+          <p
+            className={`text-[11px] font-semibold ${
+              unavailFeedback.type === 'success' ? 'text-emerald-300' : 'text-rose-300'
+            }`}
+          >
+            {unavailFeedback.message}
+          </p>
         )}
       </div>
     </div>

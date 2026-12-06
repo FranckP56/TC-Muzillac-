@@ -33,7 +33,9 @@ import {
   ExternalLink,
   Tag,
   Pencil,
-  GraduationCap
+  Copy,
+  GraduationCap,
+  Bell
 } from 'lucide-react';
 import {
   Rencontre,
@@ -60,6 +62,8 @@ import {
   getZoneBSchoolHolidayInfo,
   isDualTeacherCourse,
 } from '../utils/courseSchedule';
+import { resolveLicencesForEvent } from '../utils/pushTargeting';
+import type { PushInitialPresetTarget } from './PushNotificationsModal';
 import { PlanningCalendarGrid } from './PlanningCalendarGrid';
 import { ClubEventDetailModal, ClubEventFormModal } from './ClubEventModals';
 import { CourseGroupFormModal } from './CourseGroupModals';
@@ -96,6 +100,7 @@ interface RencontresTabProps {
   onOpenScriptModal?: () => void;
   onOpenCompositionModal: (rencontre: Rencontre, filteredList?: Rencontre[]) => void;
   onOpenSondageModal?: (rencontre: Rencontre) => void;
+  onOpenPushModal?: (preset: PushInitialPresetTarget) => void;
   onUpdateMatchHour?: (rencontreId: string, hour: string) => void;
   userRole?: UserRole;
   onRefreshData?: () => void;
@@ -203,6 +208,7 @@ export const RencontresTab: React.FC<RencontresTabProps> = ({
   onDeleteCourseGroup,
   onOpenScriptModal,
   onOpenCompositionModal,
+  onOpenPushModal,
   userRole = 'bureau',
   onRefreshData,
   isAutoSyncing = false,
@@ -212,6 +218,78 @@ export const RencontresTab: React.FC<RencontresTabProps> = ({
   const [brokenEventImages, setBrokenEventImages] = useState<Record<string, boolean>>({});
 
   const canManageEvents = userRole === 'admin' || userRole === 'bureau' || userRole === 'prof';
+
+  const handleNotifyCourse = useCallback(
+    (course: CourseGroupSchedule) => {
+      if (!onOpenPushModal) return;
+      onOpenPushModal({
+        openTab: 'envoyer',
+        targetMode: 'course',
+        targetKey: course.groupeNom,
+        targetTopic: 'cours',
+        title: `Cours ${course.groupeNom}`,
+        body: `Info pour le groupe ${course.groupeNom} (${course.jour} ${course.heureDebut}–${course.heureFin}) : `,
+        url: '/?tab=rencontres',
+        targetLabel: course.groupeNom,
+      });
+    },
+    [onOpenPushModal]
+  );
+
+  const handleNotifyEvent = useCallback(
+    (ev: ClubEvent) => {
+      if (!onOpenPushModal) return;
+      const dateStr =
+        ev.dateFin && ev.dateFin !== ev.dateDebut
+          ? `du ${ev.dateDebut} au ${ev.dateFin}`
+          : `le ${ev.dateDebut}`;
+      const timeStr = ev.heureDebut
+        ? ` (${ev.heureDebut}${ev.heureFin ? `–${ev.heureFin}` : ''})`
+        : '';
+      const placeStr = ev.lieu ? ` · ${ev.lieu}` : '';
+
+      if (ev.remplaceCours) {
+        const groups = (ev.groupesConcernes || []).map((g) => g.trim()).filter(Boolean);
+        if (groups.length === 1) {
+          onOpenPushModal({
+            openTab: 'envoyer',
+            targetMode: 'course',
+            targetKey: groups[0],
+            targetTopic: 'cours',
+            title: ev.titre,
+            body: `${ev.activiteSpeciale ? `${ev.activiteSpeciale} — ` : ''}Animation ${dateStr}${timeStr}${placeStr} (à la place du cours habituel).`,
+            url: '/?tab=rencontres',
+            targetLabel: groups[0],
+          });
+          return;
+        }
+        const resolved = resolveLicencesForEvent(ev, adherents);
+        onOpenPushModal({
+          openTab: 'envoyer',
+          targetMode: 'licences',
+          targetLicences: resolved,
+          targetTopic: 'cours',
+          title: ev.titre,
+          body: `${ev.activiteSpeciale ? `${ev.activiteSpeciale} — ` : ''}Animation ${dateStr}${timeStr}${placeStr} (remplace les cours habituels).`,
+          url: '/?tab=rencontres',
+          targetLabel:
+            groups.length > 0 ? groups.join(', ') : 'Élèves des groupes de cours',
+        });
+        return;
+      }
+
+      onOpenPushModal({
+        openTab: 'envoyer',
+        targetMode: 'role',
+        targetKey: 'all',
+        targetTopic: 'animations',
+        title: ev.titre,
+        body: `${ev.type ? `${ev.type} ` : ''}${dateStr}${timeStr}${placeStr}${ev.description ? ` — ${ev.description}` : ''}`,
+        url: '/?tab=rencontres',
+      });
+    },
+    [onOpenPushModal, adherents]
+  );
 
   // Vue Calendrier / Liste / Cours (Année)
   const [viewMode, setViewMode] = useState<'calendrier' | 'liste' | 'cours'>(() => {
@@ -267,6 +345,7 @@ export const RencontresTab: React.FC<RencontresTabProps> = ({
   // Modales évènements / animations
   const [selectedEventDetail, setSelectedEventDetail] = useState<ClubEvent | null>(null);
   const [editingEvent, setEditingEvent] = useState<ClubEvent | null>(null);
+  const [isDuplicatingEvent, setIsDuplicatingEvent] = useState<boolean>(false);
   const [isEventFormOpen, setIsEventFormOpen] = useState<boolean>(false);
 
   // Compteurs dynamiques des statuts
@@ -1114,6 +1193,7 @@ export const RencontresTab: React.FC<RencontresTabProps> = ({
               type="button"
               onClick={() => {
                 setEditingEvent(null);
+                setIsDuplicatingEvent(false);
                 setIsEventFormOpen(true);
               }}
               className="min-h-[42px] px-3.5 py-2 rounded-xl bg-gradient-to-r from-emerald-600 to-emerald-500 hover:brightness-110 text-white text-xs font-black flex items-center gap-1.5 shadow-lg shadow-emerald-950/40 transition cursor-pointer whitespace-nowrap shrink-0"
@@ -1521,20 +1601,33 @@ export const RencontresTab: React.FC<RencontresTabProps> = ({
                                 </h3>
                               </div>
 
-                              {canManageEvents && onSaveCourseGroup && (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setPresetCourseGroupName(undefined);
-                                    setEditingCourse(course);
-                                    setIsCourseFormOpen(true);
-                                  }}
-                                  aria-label={`Modifier le cours ${course.groupeNom}`}
-                                  className="w-8 h-8 rounded-lg bg-[#0d1016] hover:bg-zinc-800 border border-zinc-800 text-zinc-300 hover:text-white flex items-center justify-center transition cursor-pointer shrink-0"
-                                >
-                                  <Pencil className="w-3.5 h-3.5" />
-                                </button>
-                              )}
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                {canManageEvents && onOpenPushModal && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleNotifyCourse(course)}
+                                    title={`Notifier les élèves du cours ${course.groupeNom}`}
+                                    aria-label={`Notifier les élèves du cours ${course.groupeNom}`}
+                                    className="w-8 h-8 rounded-lg bg-amber-500/10 hover:bg-amber-500/25 border border-amber-500/30 text-amber-300 hover:text-white flex items-center justify-center transition cursor-pointer shrink-0"
+                                  >
+                                    <Bell className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                                {canManageEvents && onSaveCourseGroup && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setPresetCourseGroupName(undefined);
+                                      setEditingCourse(course);
+                                      setIsCourseFormOpen(true);
+                                    }}
+                                    aria-label={`Modifier le cours ${course.groupeNom}`}
+                                    className="w-8 h-8 rounded-lg bg-[#0d1016] hover:bg-zinc-800 border border-zinc-800 text-zinc-300 hover:text-white flex items-center justify-center transition cursor-pointer shrink-0"
+                                  >
+                                    <Pencil className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                              </div>
                             </div>
 
                             <div className="space-y-2 text-xs text-zinc-300">
@@ -1704,19 +1797,55 @@ export const RencontresTab: React.FC<RencontresTabProps> = ({
                               )}
                             </div>
 
-                            {canManageEvents && onSaveEvent && (
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setEditingEvent(ev);
-                                  setIsEventFormOpen(true);
-                                }}
-                                aria-label="Modifier l'évènement"
-                                className="w-8 h-8 rounded-lg bg-zinc-800/90 hover:bg-zinc-700 text-zinc-300 hover:text-white flex items-center justify-center transition cursor-pointer shrink-0"
-                              >
-                                <Pencil className="w-3.5 h-3.5" />
-                              </button>
+                            {canManageEvents && (onSaveEvent || onOpenPushModal) && (
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                {onOpenPushModal && (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      handleNotifyEvent(ev);
+                                    }}
+                                    title="Notifier par Push"
+                                    aria-label={`Notifier par Push pour ${ev.titre}`}
+                                    className="w-8 h-8 rounded-lg bg-amber-500/15 hover:bg-amber-500/30 border border-amber-500/35 text-amber-300 hover:text-white flex items-center justify-center transition cursor-pointer shrink-0"
+                                  >
+                                    <Bell className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                                {onSaveEvent && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setEditingEvent(ev);
+                                        setIsDuplicatingEvent(true);
+                                        setIsEventFormOpen(true);
+                                      }}
+                                      title="Copier l'évènement"
+                                      aria-label={`Copier l'évènement ${ev.titre}`}
+                                      className="w-8 h-8 rounded-lg bg-zinc-800/90 hover:bg-emerald-600/30 border border-transparent hover:border-emerald-500/40 text-zinc-300 hover:text-emerald-300 flex items-center justify-center transition cursor-pointer shrink-0"
+                                    >
+                                      <Copy className="w-3.5 h-3.5" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setEditingEvent(ev);
+                                        setIsDuplicatingEvent(false);
+                                        setIsEventFormOpen(true);
+                                      }}
+                                      title="Modifier l'évènement"
+                                      aria-label={`Modifier l'évènement ${ev.titre}`}
+                                      className="w-8 h-8 rounded-lg bg-zinc-800/90 hover:bg-zinc-700 text-zinc-300 hover:text-white flex items-center justify-center transition cursor-pointer shrink-0"
+                                    >
+                                      <Pencil className="w-3.5 h-3.5" />
+                                    </button>
+                                  </>
+                                )}
+                              </div>
                             )}
                           </div>
 
@@ -2080,6 +2209,7 @@ export const RencontresTab: React.FC<RencontresTabProps> = ({
           type="button"
           onClick={() => {
             setEditingEvent(null);
+            setIsDuplicatingEvent(false);
             setIsEventFormOpen(true);
           }}
           className="min-h-[40px] px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold cursor-pointer"
@@ -2156,6 +2286,7 @@ export const RencontresTab: React.FC<RencontresTabProps> = ({
                       type="button"
                       onClick={() => {
                         setEditingEvent(null);
+                        setIsDuplicatingEvent(false);
                         setIsEventFormOpen(true);
                       }}
                       className="min-h-[40px] px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
@@ -2215,19 +2346,51 @@ export const RencontresTab: React.FC<RencontresTabProps> = ({
                               </div>
 
                               <div className="flex items-center gap-1.5 shrink-0">
-                                {canManageEvents && onSaveEvent && (
+                                {canManageEvents && onOpenPushModal && (
                                   <button
                                     type="button"
                                     onClick={(e) => {
                                       e.stopPropagation();
-                                      setEditingEvent(ev);
-                                      setIsEventFormOpen(true);
+                                      handleNotifyEvent(ev);
                                     }}
-                                    aria-label={`Modifier ${ev.titre}`}
-                                    className="w-8 h-8 rounded-lg bg-[#141820] hover:bg-zinc-800 border border-zinc-800 text-zinc-300 hover:text-white flex items-center justify-center transition cursor-pointer"
+                                    title={`Notifier par Push pour ${ev.titre}`}
+                                    aria-label={`Notifier par Push pour ${ev.titre}`}
+                                    className="w-8 h-8 rounded-lg bg-amber-500/15 hover:bg-amber-500/30 border border-amber-500/35 text-amber-300 hover:text-white flex items-center justify-center transition cursor-pointer"
                                   >
-                                    <Pencil className="w-3.5 h-3.5" />
+                                    <Bell className="w-3.5 h-3.5" />
                                   </button>
+                                )}
+                                {canManageEvents && onSaveEvent && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setEditingEvent(ev);
+                                        setIsDuplicatingEvent(true);
+                                        setIsEventFormOpen(true);
+                                      }}
+                                      title={`Copier ${ev.titre}`}
+                                      aria-label={`Copier ${ev.titre}`}
+                                      className="w-8 h-8 rounded-lg bg-[#141820] hover:bg-emerald-600/30 border border-zinc-800 hover:border-emerald-500/40 text-zinc-300 hover:text-emerald-300 flex items-center justify-center transition cursor-pointer"
+                                    >
+                                      <Copy className="w-3.5 h-3.5" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setEditingEvent(ev);
+                                        setIsDuplicatingEvent(false);
+                                        setIsEventFormOpen(true);
+                                      }}
+                                      title={`Modifier ${ev.titre}`}
+                                      aria-label={`Modifier ${ev.titre}`}
+                                      className="w-8 h-8 rounded-lg bg-[#141820] hover:bg-zinc-800 border border-zinc-800 text-zinc-300 hover:text-white flex items-center justify-center transition cursor-pointer"
+                                    >
+                                      <Pencil className="w-3.5 h-3.5" />
+                                    </button>
+                                  </>
                                 )}
                                 <ChevronRight className="w-4 h-4 text-zinc-500" />
                               </div>
@@ -2379,20 +2542,33 @@ export const RencontresTab: React.FC<RencontresTabProps> = ({
                                   </p>
                                 </div>
 
-                                {canManageEvents && onSaveCourseGroup && (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setPresetCourseGroupName(undefined);
-                                      setEditingCourse(course);
-                                      setIsCourseFormOpen(true);
-                                    }}
-                                    aria-label={`Modifier le cours ${course.groupeNom}`}
-                                    className="w-8 h-8 rounded-lg bg-[#141820] hover:bg-zinc-800 border border-zinc-800 text-zinc-300 hover:text-white flex items-center justify-center transition cursor-pointer shrink-0"
-                                  >
-                                    <Pencil className="w-3.5 h-3.5" />
-                                  </button>
-                                )}
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  {canManageEvents && onOpenPushModal && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleNotifyCourse(course)}
+                                      title={`Notifier les élèves du cours ${course.groupeNom}`}
+                                      aria-label={`Notifier les élèves du cours ${course.groupeNom}`}
+                                      className="w-8 h-8 rounded-lg bg-amber-500/15 hover:bg-amber-500/30 border border-amber-500/35 text-amber-300 hover:text-white flex items-center justify-center transition cursor-pointer shrink-0"
+                                    >
+                                      <Bell className="w-3.5 h-3.5" />
+                                    </button>
+                                  )}
+                                  {canManageEvents && onSaveCourseGroup && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setPresetCourseGroupName(undefined);
+                                        setEditingCourse(course);
+                                        setIsCourseFormOpen(true);
+                                      }}
+                                      aria-label={`Modifier le cours ${course.groupeNom}`}
+                                      className="w-8 h-8 rounded-lg bg-[#141820] hover:bg-zinc-800 border border-zinc-800 text-zinc-300 hover:text-white flex items-center justify-center transition cursor-pointer shrink-0"
+                                    >
+                                      <Pencil className="w-3.5 h-3.5" />
+                                    </button>
+                                  )}
+                                </div>
                               </div>
 
                               {replacingEvent && (
@@ -2450,8 +2626,23 @@ export const RencontresTab: React.FC<RencontresTabProps> = ({
         onEdit={(ev) => {
           setSelectedEventDetail(null);
           setEditingEvent(ev);
+          setIsDuplicatingEvent(false);
           setIsEventFormOpen(true);
         }}
+        onDuplicate={(ev) => {
+          setSelectedEventDetail(null);
+          setEditingEvent(ev);
+          setIsDuplicatingEvent(true);
+          setIsEventFormOpen(true);
+        }}
+        onNotify={
+          onOpenPushModal
+            ? (ev) => {
+                setSelectedEventDetail(null);
+                handleNotifyEvent(ev);
+              }
+            : undefined
+        }
       />
 
       {/* Modale Création / Modification d'évènement (Admin, Bureau, Enseignant) */}
@@ -2459,10 +2650,12 @@ export const RencontresTab: React.FC<RencontresTabProps> = ({
         <ClubEventFormModal
           isOpen={isEventFormOpen}
           initialEvent={editingEvent}
+          isDuplicate={isDuplicatingEvent}
           availableCourseGroups={availableCourseGroupsForEvents}
           onClose={() => {
             setIsEventFormOpen(false);
             setEditingEvent(null);
+            setIsDuplicatingEvent(false);
           }}
           onSave={onSaveEvent}
           onDelete={onDeleteEvent}

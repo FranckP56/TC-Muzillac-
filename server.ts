@@ -6,16 +6,24 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { lookupGoSportProductByReference } from './server/gosportLookup.ts';
 import {
+  dispatchCourseAbsenceAlert,
+  dispatchMatchUnavailabilityAlert,
+  dispatchPersonalizedPushBatch,
   dispatchPushNotifications,
+  extractProvidedPushCredential,
   fetchSubscriptionsFromSheet,
   generateFreshVapidKeys,
   getVapidConfig,
+  issueStaffPushToken,
   removeSubscriptionFromSheet,
+  resolveAdherentStaffAuthFromGas,
   sanitizeSubscriptionMetadata,
   saveSubscriptionToSheet,
   validatePushSubscription,
   verifyPushAdminAuth,
+  verifySecretOrToken,
 } from './server/pushService.ts';
+import type { StaffPushTier } from './server/pushService.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 3000;
@@ -260,11 +268,169 @@ async function createApp() {
     }
   });
 
+  app.post('/api/push-auth', async (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : req.body || {};
+      const cfg = getVapidConfig();
+
+      if (body.action === 'issueDelegatedPass') {
+        const cred = extractProvidedPushCredential(
+          req.headers.authorization,
+          req.headers['x-push-secret']
+        );
+        const auth = verifySecretOrToken(cred || String(body.adminSecret || ''));
+        if (!auth.ok || auth.tier !== 'admin') {
+          res.status(auth.ok ? 403 : auth.status).json({
+            success: false,
+            error: auth.ok ? 'Réservé au profil Administrateur.' : auth.error,
+          });
+          return;
+        }
+        const targetRole = String(body.targetRole || '').trim().toLowerCase() as StaffPushTier;
+        if (!['bureau', 'prof', 'capitaine'].includes(targetRole)) {
+          res.status(400).json({
+            success: false,
+            error: 'Rôle délégué invalide (bureau, prof ou capitaine).',
+          });
+          return;
+        }
+        const days = Math.max(1, Math.min(Number(body.expiresInDays) || 180, 365));
+        const issued = issueStaffPushToken({
+          tier: targetRole,
+          nomPrenom: typeof body.label === 'string' ? body.label : undefined,
+          ttlMs: days * 24 * 3600_000,
+        });
+        res.json({
+          success: true,
+          passToken: issued.token,
+          tier: targetRole,
+          expiresAt: issued.expiresAt,
+        });
+        return;
+      }
+
+      if (body.adherentSessionToken && body.adherentLicence) {
+        const resolved = await resolveAdherentStaffAuthFromGas({
+          adherentSessionToken: String(body.adherentSessionToken),
+          adherentLicence: String(body.adherentLicence),
+          requestedRole: typeof body.requestedRole === 'string' ? body.requestedRole : undefined,
+        });
+        if (!resolved.ok || !resolved.tier) {
+          res.status(resolved.status).json({ success: false, error: resolved.error });
+          return;
+        }
+        const issued = issueStaffPushToken({
+          tier: resolved.tier,
+          licence: resolved.licence,
+          nomPrenom: resolved.nomPrenom,
+          captainTeams: resolved.captainTeams,
+          ttlMs: 12 * 3600_000,
+        });
+        res.json({
+          success: true,
+          token: issued.token,
+          tier: resolved.tier,
+          licence: resolved.licence,
+          nomPrenom: resolved.nomPrenom,
+          captainTeams: resolved.captainTeams || [],
+          expiresAt: issued.expiresAt,
+        });
+        return;
+      }
+
+      const secretOrPass = String(body.secret || '').trim();
+      if (!secretOrPass) {
+        res.status(400).json({
+          success: false,
+          error: cfg.hasAdminSecret
+            ? 'Veuillez saisir votre clé ou pass Push.'
+            : 'PUSH_ADMIN_SECRET non configuré côté serveur.',
+        });
+        return;
+      }
+
+      const verified = verifySecretOrToken(secretOrPass);
+      if (!verified.ok || !verified.tier) {
+        res.status(verified.status).json({ success: false, error: verified.error });
+        return;
+      }
+      const issued = issueStaffPushToken({
+        tier: verified.tier,
+        licence: verified.licence,
+        nomPrenom: verified.nomPrenom,
+        captainTeams: verified.captainTeams,
+        ttlMs: 12 * 3600_000,
+      });
+      res.json({
+        success: true,
+        token: issued.token,
+        tier: verified.tier,
+        licence: verified.licence,
+        nomPrenom: verified.nomPrenom,
+        captainTeams: verified.captainTeams || [],
+        expiresAt: issued.expiresAt,
+      });
+    } catch (err: any) {
+      res.status(500).json({
+        success: false,
+        error: err?.message || "Erreur lors de l'authentification Push.",
+        scriptUpdateNeeded: Boolean(err?.scriptUpdateNeeded),
+      });
+    }
+  });
+
+  app.post('/api/push-absence', async (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : req.body || {};
+      if (body.mode === 'match_unavailable') {
+        const result = await dispatchMatchUnavailabilityAlert({
+          adherentSessionToken: body.adherentSessionToken,
+          adherentLicence: body.adherentLicence,
+          rencontreId: body.rencontreId,
+          equipeLabel: body.equipeLabel,
+          dateRencontre: body.dateRencontre,
+          motif: body.motif,
+        });
+        res.json(result);
+        return;
+      }
+      const result = await dispatchCourseAbsenceAlert({
+        adherentSessionToken: body.adherentSessionToken,
+        adherentLicence: body.adherentLicence,
+        dateCours: body.dateCours,
+        heureDebut: body.heureDebut,
+        motif: body.motif,
+        groupeNom: body.groupeNom,
+      });
+      res.json(result);
+    } catch (err: any) {
+      const msg = String(err?.message || "Impossible d'envoyer le signalement.");
+      const status = msg.toLowerCase().includes('expiré') || msg.toLowerCase().includes('session')
+        ? 401
+        : msg.toLowerCase().includes('réservé') || msg.toLowerCase().includes('non autoris')
+          ? 403
+          : msg.toLowerCase().includes('manquant')
+            ? 400
+            : 500;
+      res.status(status).json({
+        success: false,
+        error: msg,
+        scriptUpdateNeeded: Boolean(err?.scriptUpdateNeeded),
+      });
+    }
+  });
+
   app.all('/api/push-send', async (req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
-    const authCheck = verifyPushAdminAuth(req.headers.authorization, req.headers['x-push-secret']);
-    if (!authCheck.ok) {
-      res.status(authCheck.status).json({ success: false, error: authCheck.error });
+    const cred = extractProvidedPushCredential(
+      req.headers.authorization,
+      req.headers['x-push-secret']
+    );
+    const auth = verifySecretOrToken(cred);
+    if (!auth.ok || !auth.tier) {
+      res.status(auth.status).json({ success: false, error: auth.error });
       return;
     }
 
@@ -276,7 +442,7 @@ async function createApp() {
           const r = s.role || 'adherent';
           byRole[r] = (byRole[r] || 0) + 1;
         });
-        res.json({ success: true, totalSubscribers: subs.length, byRole });
+        res.json({ success: true, tier: auth.tier, totalSubscribers: subs.length, byRole });
       } catch (err: any) {
         res.status(502).json({
           success: false,
@@ -293,14 +459,58 @@ async function createApp() {
 
     try {
       const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : req.body || {};
+
+      if (Array.isArray(body.messages) && body.messages.length > 0) {
+        if (auth.tier === 'capitaine') {
+          const hasInvalid = body.messages.some(
+            (m: any) => !Array.isArray(m?.targetLicences) || m.targetLicences.length === 0
+          );
+          if (hasInvalid) {
+            res.status(403).json({
+              success: false,
+              error: 'Un capitaine ne peut notifier que des joueurs ciblés par licence.',
+            });
+            return;
+          }
+        }
+        const result = await dispatchPersonalizedPushBatch(body.messages);
+        res.json(result);
+        return;
+      }
+
+      const targetLicences = Array.isArray(body.targetLicences) ? body.targetLicences : undefined;
+      const targetRole =
+        typeof body.targetRole === 'string' ? body.targetRole.trim().toLowerCase() : 'all';
+
+      if (auth.tier === 'capitaine') {
+        if (!targetLicences || targetLicences.length === 0) {
+          res.status(403).json({
+            success: false,
+            error:
+              'En mode Capitaine, sélectionnez une rencontre ou une équipe (licences ciblées obligatoires).',
+          });
+          return;
+        }
+        if (['admin', 'bureau', 'prof'].includes(targetRole)) {
+          res.status(403).json({ success: false, error: 'Un capitaine ne peut pas cibler ce rôle.' });
+          return;
+        }
+      }
+
+      if (auth.tier === 'prof' && targetRole === 'admin') {
+        res.status(403).json({ success: false, error: 'Ciblage réservé à l’administrateur.' });
+        return;
+      }
+
       const result = await dispatchPushNotifications({
         title: body.title,
         body: body.body,
         url: body.url,
         tag: body.tag,
-        targetRole: body.targetRole,
-        targetLicences: Array.isArray(body.targetLicences) ? body.targetLicences : undefined,
+        targetRole: auth.tier === 'capitaine' ? 'all' : targetRole,
+        targetLicences,
         targetTopics: Array.isArray(body.targetTopics) ? body.targetTopics : undefined,
+        bypassTopicFilter: Boolean(body.bypassTopicFilter),
       });
       res.json(result);
     } catch (err: any) {
