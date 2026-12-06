@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { Rencontre } from '../types/tennis';
 import { getEffectiveMatchVenueInfo } from '../utils/matchScheduling';
+import { getEffectiveMatchDate } from '../utils/competitionFormats';
 
 interface MatchItineraryModalProps {
   isOpen: boolean;
@@ -188,7 +189,7 @@ export const MatchItineraryModal: React.FC<MatchItineraryModalProps> = ({
             <div className="border-t border-zinc-800/80 pt-2.5 flex items-center justify-between text-[11px] text-zinc-400 flex-wrap gap-2">
               <div className="flex items-center gap-1.5">
                 <Calendar className="w-3.5 h-3.5 text-orange-400" />
-                <span className="text-white font-medium">{rencontre.dateRencontre}</span>
+                <span className="text-white font-medium">{getEffectiveMatchDate(rencontre) || rencontre.dateRencontre}</span>
               </div>
               {(rencontre.composition?.logistiqueValidee || (typeof rencontre.composition?.logistiqueValidee !== 'boolean' && rencontre.composition?.valideParCapitaine)) && rencontre.composition?.heureDebut && (
                 <div className="flex items-center gap-1.5">

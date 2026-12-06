@@ -56,7 +56,7 @@ export interface ChampionshipRule {
   sexe: 'Messieurs' | 'Dames' | 'Mixte' | 'Tous';
   division: string; // 'Régionale (PN, R1, R2, R3)', 'Pré-Régionale', 'D1', 'D2', 'D3'
   level: 'Régional' | 'Départemental' | 'National' | 'Galaxie';
-  expectedDay: 'Samedi' | 'Dimanche';
+  expectedDay: 'Samedi' | 'Dimanche' | 'Semaine';
   numSingles: number;
   singlesGameFormat: string;
   numDoubles: number;

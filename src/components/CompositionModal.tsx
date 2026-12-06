@@ -38,6 +38,8 @@ import { getRankingMeta, getRankingWeight, getDoubleRankingWeight, cleanRanking 
 import { checkSinglesRankingOrder, getNextFftMonthlyRankingRelease } from '../utils/fftCalendar';
 import { 
   getCompetitionFormat, 
+  getEffectiveMatchDate,
+  getRuleBasedMatchDate,
   sanitizeCompositionForFormat,
   validateMatchDateAndSchedule, 
   checkRegionalDoublesWeight, 
@@ -59,14 +61,15 @@ import { MatchItineraryModal } from './MatchItineraryModal';
 import { saveCompositionToSheet } from '../services/googleSheets';
 import { getAccessToken } from '../services/auth';
 import { isLicencieMuzillac, isNonPlayingBureauMember } from '../utils/licencies';
-import { isSameWeekend, isBadenCupMatch } from '../utils/dateUtils';
+import { isSameWeekend, isBadenCupMatch, normalizeDateString } from '../utils/dateUtils';
 
 /**
  * Convertit JJ/MM/AAAA en AAAA-MM-JJ pour input type="date"
  */
 export function toIsoDate(dStr?: string): string {
   if (!dStr) return '';
-  const parts = dStr.split('/');
+  const norm = normalizeDateString(dStr);
+  const parts = norm.split('/');
   if (parts.length === 3) {
     const day = parts[0].padStart(2, '0');
     const month = parts[1].padStart(2, '0');
@@ -232,7 +235,7 @@ export const CompositionModal: React.FC<CompositionModalProps> = ({
 
   // Logistique TCM (Validation Date, Heure, Courts, Lieu)
   const [matchDateInput, setMatchDateInput] = useState<string>(() => {
-    return composition.dateRencontreValidee || rencontre?.dateRencontre || '15/03/2026';
+    return (rencontre ? getEffectiveMatchDate(rencontre) : composition.dateRencontreValidee) || '15/03/2026';
   });
   const [matchHourInput, setMatchHourInput] = useState<string>(() => {
     return composition.heureDebut || '14:00';
@@ -279,7 +282,7 @@ export const CompositionModal: React.FC<CompositionModalProps> = ({
         valideParCapitaine: false,
       });
     }
-    setMatchDateInput(rencontre.composition?.dateRencontreValidee || rencontre.dateRencontre || '15/03/2026');
+    setMatchDateInput(getEffectiveMatchDate(rencontre) || '15/03/2026');
     const nextHour = rencontre.composition?.heureDebut || '14:00';
     setMatchHourInput(nextHour);
     setIsCustomHourMode(nextHour !== '09:00' && nextHour !== '14:00');
@@ -769,7 +772,7 @@ export const CompositionModal: React.FC<CompositionModalProps> = ({
     // du week-end (un joueur peut donc jouer en Baden Cup en semaine et en championnat le week-end sans aucun conflit).
     const isCurrentBaden = isBadenCupMatch(rencontre);
     const allMatches = allRencontres || rencontresList || [];
-    const currentDateStr = composition.dateRencontreValidee || matchDateInput || rencontre.dateRencontre || '';
+    const currentDateStr = matchDateInput || getEffectiveMatchDate(rencontre) || '';
 
     for (const otherR of allMatches) {
       if (otherR.id === rencontre.id) continue;
@@ -808,14 +811,14 @@ export const CompositionModal: React.FC<CompositionModalProps> = ({
       );
 
       if (isAssignedInOther) {
-        const otherDateStr = otherComp.dateRencontreValidee || otherR.dateRencontre || '';
+        const otherDateStr = getEffectiveMatchDate(otherR) || '';
         const sameWeekend = isSameWeekend(currentDateStr, otherDateStr);
 
         // Blocage UNIQUEMENT si les deux rencontres ont lieu le même week-end
         if (sameWeekend) {
           const teamLabel = otherR.numeroEquipe || 'Autre équipe';
           const journeeLabel = otherR.journee ? ` (J${otherR.journee})` : '';
-          const dateLabel = otherR.dateRencontre ? ` le ${otherR.dateRencontre}` : '';
+          const dateLabel = otherDateStr ? ` le ${otherDateStr}` : '';
 
           return {
             isDisabled: true,
@@ -911,9 +914,14 @@ export const CompositionModal: React.FC<CompositionModalProps> = ({
   const handleValidateStep1Logistics = () => {
     const nextVal = !step1Done;
     const effectiveVenue = matchVenueInput === 'autre' ? (customVenueInput.trim() || 'Lieu personnalisé') : matchVenueInput;
+    const normalizedValidatedDate = normalizeDateString(matchDateInput) || matchDateInput;
+    const nextValidatedDate = nextVal ? normalizedValidatedDate : undefined;
+    if (!nextVal) {
+      setMatchDateInput(getRuleBasedMatchDate(rencontre) || rencontre.dateRencontre || '15/03/2026');
+    }
     const updated: MatchComposition = sanitizeCompositionForFormat({
       ...composition,
-      dateRencontreValidee: matchDateInput,
+      dateRencontreValidee: nextValidatedDate,
       heureDebut: matchHourInput,
       lieuRencontre: effectiveVenue,
       nombreCourts: matchCourtsInput,
@@ -930,10 +938,10 @@ export const CompositionModal: React.FC<CompositionModalProps> = ({
     setBlockedAlertMessage(null);
     setValidationSuccess(
       nextVal
-        ? 'Date, heure, terrains et lieu validés.'
-        : 'Validation date, heure & terrains annulée.'
+        ? `Date (${normalizedValidatedDate}), heure, terrains et lieu validés — planning mis à jour.`
+        : 'Validation date & heure annulée (retour à la date règlementaire).'
     );
-    setTimeout(() => setValidationSuccess(null), 3000);
+    setTimeout(() => setValidationSuccess(null), 3500);
   };
 
   // VALIDATION INDÉPENDANTE 2 (RÉVERSIBLE) : Ordre des rencontres et heures de rotations
@@ -1482,18 +1490,41 @@ export const CompositionModal: React.FC<CompositionModalProps> = ({
               )}
 
               {/* ==================== BULLE DE RAPPEL DU RÈGLEMENT FFT ==================== */}
-              {!isAdherentView && (hasIneligiblePlayer || !rankingOrderCheck.isValid || (compFormat.doubleWeightStrict && !!doublesWeightCheck.errorMessage) || !!scheduleCheck.warning) && (
-                <div className="p-3.5 sm:p-4 rounded-2xl bg-gradient-to-r from-[#290d14] via-[#1f0b14] to-[#170a14] border-2 border-rose-500/70 shadow-xl shadow-rose-950/50 space-y-3">
+              {!isAdherentView && (() => {
+                const hasStrictOrPlayerIssue =
+                  hasIneligiblePlayer ||
+                  !rankingOrderCheck.isValid ||
+                  ((compFormat.numDoubles >= 2 || compFormat.doubleWeightStrict) && !!doublesWeightCheck.errorMessage);
+                if (!hasStrictOrPlayerIssue && !scheduleCheck.warning) return null;
+
+                return (
+                <div
+                  className={`p-3.5 sm:p-4 rounded-2xl border-2 shadow-xl space-y-3 ${
+                    hasStrictOrPlayerIssue
+                      ? 'bg-gradient-to-r from-[#290d14] via-[#1f0b14] to-[#170a14] border-rose-500/70 shadow-rose-950/50'
+                      : 'bg-gradient-to-r from-[#241a0b] via-[#1b140a] to-[#14110b] border-amber-500/60 shadow-amber-950/30'
+                  }`}
+                >
                   <div className="flex items-center justify-between gap-2 flex-wrap">
                     <div className="flex items-center space-x-2">
-                      <span className="w-2.5 h-2.5 rounded-full bg-rose-500 animate-pulse" />
-                      <h4 className="font-heading font-black text-rose-100 text-xs sm:text-sm tracking-wide flex items-center gap-1.5">
-                        <ShieldAlert className="w-4 h-4 text-rose-400 shrink-0" />
-                        <span>Bulle de rappel : Règlement FFT non respecté</span>
+                      <span className={`w-2.5 h-2.5 rounded-full ${hasStrictOrPlayerIssue ? 'bg-rose-500 animate-pulse' : 'bg-amber-400'}`} />
+                      <h4 className={`font-heading font-black text-xs sm:text-sm tracking-wide flex items-center gap-1.5 ${hasStrictOrPlayerIssue ? 'text-rose-100' : 'text-amber-100'}`}>
+                        <ShieldAlert className={`w-4 h-4 shrink-0 ${hasStrictOrPlayerIssue ? 'text-rose-400' : 'text-amber-400'}`} />
+                        <span>
+                          {hasStrictOrPlayerIssue
+                            ? 'Bulle de rappel : Règlement FFT non respecté'
+                            : 'Date atypique par rapport au calendrier type (autorisée)'}
+                        </span>
                       </h4>
                     </div>
-                    <span className="text-[10px] font-black uppercase px-2.5 py-0.5 rounded-full bg-rose-500/25 text-rose-300 border border-rose-500/40">
-                      Règles officielles 2027
+                    <span
+                      className={`text-[10px] font-black uppercase px-2.5 py-0.5 rounded-full border ${
+                        hasStrictOrPlayerIssue
+                          ? 'bg-rose-500/25 text-rose-300 border-rose-500/40'
+                          : 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+                      }`}
+                    >
+                      {hasStrictOrPlayerIssue ? 'Règles officielles 2027' : 'Dérogation autorisée'}
                     </span>
                   </div>
 
@@ -1564,10 +1595,10 @@ export const CompositionModal: React.FC<CompositionModalProps> = ({
                       </div>
                     )}
 
-                    {/* 4. Alerte Jour de programmation */}
+                    {/* 4. Alerte Jour de programmation (informative, non bloquante) */}
                     {scheduleCheck.warning && (
-                      <div className="p-2.5 rounded-xl bg-black/40 border border-zinc-700 text-zinc-300 text-[11px]">
-                        <strong className="text-amber-300 font-bold">{scheduleCheck.warning} : </strong>
+                      <div className="p-2.5 rounded-xl bg-black/40 border border-amber-500/30 text-zinc-300 text-[11px]">
+                        <strong className="text-amber-300 font-bold">{scheduleCheck.warning} · </strong>
                         <span>{scheduleCheck.alternationMessage}</span>
                       </div>
                     )}
@@ -1577,7 +1608,8 @@ export const CompositionModal: React.FC<CompositionModalProps> = ({
                     💡 Consultez l'onglet <strong className="text-orange-400 not-italic">« Règlements »</strong> pour consulter le texte officiel intégral de chaque directive.
                   </p>
                 </div>
-              )}
+                );
+              })()}
 
               {/* Messages toast succès */}
               {sheetSaveSuccess && (
@@ -1690,7 +1722,7 @@ export const CompositionModal: React.FC<CompositionModalProps> = ({
               {/* 1. Date avec mini calendrier */}
               <div className="p-2.5 rounded-xl bg-[#141820] border border-[#232934] space-y-1">
                 <label className="text-[10px] font-bold text-zinc-400 uppercase tracking-wider block">
-                  Date validée
+                  Date réelle / validée
                 </label>
                 {canEdit ? (
                   <div className="flex items-center space-x-1.5 bg-black/40 border border-[#2a323f] rounded-lg px-2 py-1 focus-within:border-orange-500">
@@ -1717,9 +1749,15 @@ export const CompositionModal: React.FC<CompositionModalProps> = ({
                 ) : (
                   <div className="flex items-center space-x-1.5 bg-black/40 border border-[#2a323f] rounded-lg px-2 py-1">
                     <Calendar className="w-3.5 h-3.5 text-orange-400 shrink-0" />
-                    <span className="text-xs text-white font-mono font-bold">{matchDateInput || rencontre.dateRencontre}</span>
+                    <span className="text-xs text-white font-mono font-bold">{matchDateInput || getEffectiveMatchDate(rencontre)}</span>
                   </div>
                 )}
+                {normalizeDateString(rencontre.dateRencontre) &&
+                  normalizeDateString(matchDateInput) !== normalizeDateString(rencontre.dateRencontre) && (
+                    <span className="text-[10px] text-zinc-500 block tabular-nums">
+                      Date FFT initiale : {normalizeDateString(rencontre.dateRencontre)}
+                    </span>
+                  )}
               </div>
 
               {/* 2. Horaire : Liste 9h, 14h (normaux) et heure paramétrable */}

@@ -26,6 +26,7 @@ import {
   CreditCard,
 } from 'lucide-react';
 import { Adherent, AdherentSession, ClubInfo, Rencontre } from '../types/tennis';
+import { getEffectiveMatchDate } from '../utils/competitionFormats';
 import {
   getSeasonExpirationLabel,
   licencesMatch,
@@ -317,7 +318,7 @@ export const MonEspaceTab: React.FC<MonEspaceTabProps> = ({
         });
       }
 
-      const dateDisplay = comp.dateRencontreValidee || r.dateRencontre;
+      const dateDisplay = getEffectiveMatchDate(r) || r.dateRencontre;
       const dateObj = parseDateToJs(dateDisplay);
       const scoreLower = (r.score || '').toLowerCase();
       const hasScore =

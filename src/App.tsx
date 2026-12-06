@@ -811,6 +811,10 @@ export default function App() {
       setSelectedRencontreForComposition(prev => prev ? { ...prev, composition } : null);
     }
 
+    setModalRencontresList(prev =>
+      prev ? prev.map(r => (r.id === rencontreId ? { ...r, composition } : r)) : null
+    );
+
     const ren = rencontres.find(r => r.id === rencontreId) || selectedRencontreForComposition;
     if (ren) {
       const adherentsById = new Map<string, Adherent>();

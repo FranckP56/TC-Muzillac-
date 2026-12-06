@@ -1,5 +1,7 @@
 import { Adherent, Rencontre, MatchComposition } from '../types/tennis';
 import { getRankingWeight } from './ranking';
+import { isSameWeekend } from './dateUtils';
+import { getEffectiveMatchDate } from './competitionFormats';
 
 export interface RegleNMoins1Result {
   isApplicable: boolean;
@@ -201,9 +203,10 @@ export function checkEquipeSuperieureGelee(
     return { isFrozenForDay: false };
   }
 
-  // Chercher une équipe supérieure (ex: Équipe 1 si nous sommes Équipe 2) sur la même journée / même date
+  // Chercher une équipe supérieure (ex: Équipe 1 si nous sommes Équipe 2) sur le même week-end / même journée
+  const currentEffDate = getEffectiveMatchDate(rencontre);
   const higherTeams = allRencontres.filter(r => {
-    if (r.dateRencontre !== rencontre.dateRencontre) return false;
+    if (!isSameWeekend(getEffectiveMatchDate(r), currentEffDate)) return false;
     if (r.sexeHomologation !== rencontre.sexeHomologation) return false;
     const num = r.numeroEquipe.match(/\d+/);
     const idx = num ? parseInt(num[0], 10) : 99;

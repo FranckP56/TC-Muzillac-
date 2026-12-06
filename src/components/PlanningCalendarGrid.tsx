@@ -2,6 +2,7 @@ import React, { useMemo } from 'react';
 import { Calendar as CalendarIcon, ChevronLeft, ChevronRight } from 'lucide-react';
 import { ClubEvent, CourseGroupSchedule, DatesCalendrierMap, Rencontre } from '../types/tennis';
 import { normalizeDateString, parseDateToJs } from '../utils/dateUtils';
+import { getEffectiveMatchDate } from '../utils/competitionFormats';
 import { doesCourseOccurOnDate, findReplacingEventForCourseOnDate } from '../utils/courseSchedule';
 
 interface PlanningCalendarGridProps {
@@ -53,7 +54,7 @@ export const PlanningCalendarGrid: React.FC<PlanningCalendarGridProps> = ({
     const cMap = new Map<string, number>();
 
     rencontres.forEach((r) => {
-      const key = normalizeDateString(r.dateRencontre);
+      const key = normalizeDateString(getEffectiveMatchDate(r));
       if (!key) return;
       mMap.set(key, (mMap.get(key) || 0) + 1);
     });

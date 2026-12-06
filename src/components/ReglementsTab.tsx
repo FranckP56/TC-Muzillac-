@@ -253,6 +253,9 @@ export const ReglementsTab: React.FC<ReglementsTabProps> = ({ userRole = 'adhere
       pushCombinedOrSplit('h_sp', 'Seniors+ (+35, +45, +55, +65 ans)', 'Régional & Départemental Vétérans', [
         { id: 'seniors_plus', label: 'Seniors+ (+35, +45, +55, +65 ans)', subtitle: 'Toutes divisions Vétérans' },
       ]);
+      pushCombinedOrSplit('h_baden', 'Coupe Baden Cup +65 (En semaine)', 'Rencontres en semaine (Lundi à Vendredi)', [
+        { id: 'baden_cup_65', label: 'Coupe Baden Cup +65 (En semaine)', subtitle: 'Disputée en semaine, sans conflit week-end' },
+      ]);
     } else if (activeTab === 'femmes') {
       pushCombinedOrSplit(
         'f_reg_pr',
@@ -277,6 +280,9 @@ export const ReglementsTab: React.FC<ReglementsTabProps> = ({ userRole = 'adhere
       );
       pushCombinedOrSplit('f_sp', 'Seniors+ (+35, +45, +55, +65 ans)', 'Régional & Départemental Vétérans', [
         { id: 'seniors_plus', label: 'Seniors+ (+35, +45, +55, +65 ans)', subtitle: 'Toutes divisions Vétérans' },
+      ]);
+      pushCombinedOrSplit('f_baden', 'Coupe Baden Cup +65 (En semaine)', 'Rencontres en semaine (Lundi à Vendredi)', [
+        { id: 'baden_cup_65', label: 'Coupe Baden Cup +65 (En semaine)', subtitle: 'Disputée en semaine, sans conflit week-end' },
       ]);
     } else {
       pushCombinedOrSplit('j_13_18', 'Jeunes 13/14 ans & 17/18 ans', 'Comité du Morbihan', [
@@ -576,7 +582,9 @@ export const ReglementsTab: React.FC<ReglementsTabProps> = ({ userRole = 'adhere
                       </span>
                       <span className="flex items-center gap-1.5">
                         <Calendar className="w-3.5 h-3.5 text-zinc-500" />
-                        <strong className="text-white">{primaryRule.expectedDay}</strong>
+                        <strong className="text-white">
+                          {primaryRule.expectedDay === 'Semaine' ? 'En semaine (Lun–Ven)' : primaryRule.expectedDay}
+                        </strong>
                       </span>
                     </div>
 

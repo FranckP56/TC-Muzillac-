@@ -215,11 +215,12 @@ export const EditRuleModal: React.FC<EditRuleModalProps> = ({
               <label className="font-bold text-zinc-300 block mb-1">Jour officiel de jeu</label>
               <select
                 value={formData.expectedDay}
-                onChange={(e) => setFormData({ ...formData, expectedDay: e.target.value as 'Samedi' | 'Dimanche' })}
+                onChange={(e) => setFormData({ ...formData, expectedDay: e.target.value as 'Samedi' | 'Dimanche' | 'Semaine' })}
                 className="w-full bg-[#0b0e14] border border-zinc-700 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-orange-500 cursor-pointer"
               >
                 <option value="Dimanche">Dimanche (Seniors & Vétérans)</option>
                 <option value="Samedi">Samedi (Jeunes)</option>
+                <option value="Semaine">En semaine (Baden Cup +65)</option>
               </select>
             </div>
             <div>

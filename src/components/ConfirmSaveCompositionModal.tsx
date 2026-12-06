@@ -15,7 +15,7 @@ import {
   Layers
 } from 'lucide-react';
 import { Adherent, Rencontre, MatchComposition } from '../types/tennis';
-import { getCompetitionFormat, sanitizeCompositionForFormat } from '../utils/competitionFormats';
+import { getCompetitionFormat, getEffectiveMatchDate, sanitizeCompositionForFormat } from '../utils/competitionFormats';
 
 interface ConfirmSaveCompositionModalProps {
   isOpen: boolean;
@@ -115,7 +115,7 @@ export const ConfirmSaveCompositionModal: React.FC<ConfirmSaveCompositionModalPr
                 <p className="text-xs text-zinc-400 mt-0.5 flex items-center gap-1.5">
                   <Calendar className="w-3.5 h-3.5 text-zinc-500" />
                   <span>
-                    Date validée : <strong className="text-zinc-200">{composition.dateRencontreValidee || rencontre.dateRencontre}</strong> à{' '}
+                    Date validée : <strong className="text-zinc-200">{composition.dateRencontreValidee || getEffectiveMatchDate(rencontre)}</strong> à{' '}
                     <strong className="text-orange-300 font-mono">{composition.heureDebut || '14:00'}</strong>
                   </span>
                 </p>

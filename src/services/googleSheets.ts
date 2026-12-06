@@ -3,7 +3,7 @@ import { parseAdherentRow, parseRencontreRow } from './sheetParsers';
 import { cleanRanking, isValidTennisRanking } from '../utils/ranking';
 import { normalizeDateString, parseDateToJs } from '../utils/dateUtils';
 import { formatFrenchPhoneNumber } from '../utils/phoneUtils';
-import { getCompetitionFormat, sanitizeCompositionForFormat } from '../utils/competitionFormats';
+import { getCompetitionFormat, getRuleBasedMatchDate, sanitizeCompositionForFormat } from '../utils/competitionFormats';
 import { detectDayFromGroupeName, getJourOrder, normalizeJourSemaine, parseEnseignantsCell } from '../utils/courseSchedule';
 
 // URL Google Apps Script Web App (action=getAll / doPost)
@@ -1090,19 +1090,25 @@ export async function fetchAllDataFromAppsScript(
     }
 
     if (!compEntry && parsed.dateRencontre && parsed.numeroEquipe) {
-      const scopedKeys = buildScopedCompKeys(
-        parsed.dateRencontre,
-        parsed.numeroEquipe,
-        parsed.libelleHomologation,
-        parsed.categorieAgeHomologation,
-        parsed.sexeHomologation
+      const candidateDates = Array.from(
+        new Set([parsed.dateRencontre, getRuleBasedMatchDate(parsed)].filter(Boolean))
       );
-      for (const sk of scopedKeys) {
-        const candidate = compMap.get(sk);
-        if (candidate) {
-          compEntry = candidate;
-          break;
+      for (const candidateDate of candidateDates) {
+        const scopedKeys = buildScopedCompKeys(
+          candidateDate,
+          parsed.numeroEquipe,
+          parsed.libelleHomologation,
+          parsed.categorieAgeHomologation,
+          parsed.sexeHomologation
+        );
+        for (const sk of scopedKeys) {
+          const candidate = compMap.get(sk);
+          if (candidate) {
+            compEntry = candidate;
+            break;
+          }
         }
+        if (compEntry) break;
       }
     }
 
@@ -1374,8 +1380,10 @@ export async function saveCompositionViaAppsScript(
       }
     });
 
-    // Persistance locale courte durée (anti-flash post-sauvegarde)
+    // Persistance locale courte durée (anti-flash post-sauvegarde) et invalidation cache mémoire
     saveLocalComposition(rencontre.id, composition);
+    cachedRawData = null;
+    lastFetchTime = 0;
 
     const rotationsWithFlags: Record<string, unknown> = {
       ...(composition.heuresRotations || {}),

@@ -1,7 +1,7 @@
 import { Rencontre, Adherent, MatchComposition } from '../types/tennis';
 import { getDoubleRankingWeight } from './ranking';
 import { getRequiredSex } from './fftEligibility';
-import { normalizeDateString } from './dateUtils';
+import { normalizeDateString, parseDateToJs, isBadenCupMatch } from './dateUtils';
 import { findRuleForRencontre } from './rulesManager';
 
 export type CompetitionCategoryType = 
@@ -19,6 +19,7 @@ export interface CompetitionFormatInfo {
   isJeunes: boolean;
   isUnder10: boolean;
   isSeniorsPlus: boolean;
+  isBadenCup?: boolean;
   numSingles: number;
   numDoubles: number;
   minPlayers: number;
@@ -26,7 +27,7 @@ export interface CompetitionFormatInfo {
   pointsSystem: string;
   matchRules: string;
   doubleRules: string;
-  expectedDay: 'Samedi' | 'Dimanche';
+  expectedDay: 'Samedi' | 'Dimanche' | 'Semaine';
   orderOfPlay: string;
   doubleWeightStrict: boolean;
 }
@@ -84,7 +85,8 @@ export function getCompetitionFormat(
     const isRegional = customRule.level === 'Régional';
     const isJeunes = customRule.categoryAge.toLowerCase().includes('jeune') || customRule.categoryAge.toLowerCase().includes('10');
     const isUnder10 = customRule.id === 'jeunes_galaxie';
-    const isSeniorsPlus = customRule.categoryAge.toLowerCase().includes('+');
+    const isBaden = customRule.id === 'baden_cup_65' || isBadenCupMatch(rencontre);
+    const isSeniorsPlus = isBaden || customRule.categoryAge.toLowerCase().includes('+');
     const type: CompetitionCategoryType = isJeunes 
       ? 'jeunes' 
       : isSeniorsPlus 
@@ -101,6 +103,7 @@ export function getCompetitionFormat(
       isJeunes,
       isUnder10,
       isSeniorsPlus,
+      isBadenCup: isBaden,
       numSingles: options?.formatReduit ? Math.min(3, customRule.numSingles) : customRule.numSingles,
       numDoubles: customRule.numDoubles,
       minPlayers: customRule.minPlayers,
@@ -211,7 +214,7 @@ export function getCompetitionFormat(
   }
 
   // 2. Détection Baden Cup (+65 ans en semaine) & Seniors+ (Vétérans : +35, +45, +55, +65...)
-  const isBadenCup = lib.includes('baden') || cat.includes('65') || div.includes('baden');
+  const isBadenCup = isBadenCupMatch(rencontre) || lib.includes('baden') || cat.includes('65') || div.includes('baden');
   const isSeniorsPlus = 
     isBadenCup ||
     normCat.includes('+') ||
@@ -228,6 +231,7 @@ export function getCompetitionFormat(
       isJeunes: false,
       isUnder10: false,
       isSeniorsPlus: true,
+      isBadenCup: true,
       numSingles: 3,
       numDoubles: 1,
       minPlayers: 3,
@@ -235,7 +239,7 @@ export function getCompetitionFormat(
       pointsSystem: '3 simples + 1 double',
       matchRules: 'Rencontres de Baden Cup disputées en semaine. 3 simples + 1 double.',
       doubleRules: 'Double avec point décisif No-Ad et Super Tie-Break 10 points au 3e set.',
-      expectedDay: 'Samedi', // pas de blocage le dimanche
+      expectedDay: 'Semaine',
       orderOfPlay: 'Simples à suivre puis le Double (ou proposition du capitaine visiteur avant jeudi 20h)',
       doubleWeightStrict: false,
     };
@@ -570,20 +574,49 @@ export function validateMatchDateAndSchedule(
 
   const isSaturday = dayOfWeek === 6;
   const isSunday = dayOfWeek === 0;
+  const isWeekday = dayOfWeek >= 1 && dayOfWeek <= 5;
 
-  // Règle 1 : CHAMPIONNATS SENIORS+ (Vétérans +35, +45, +55, +65...)
+  // Règle 0 : BADEN CUP (+65 ans) ou épreuve configurée en semaine
+  if (format.isBadenCup || format.expectedDay === 'Semaine') {
+    const alternationMessage =
+      'Coupe Baden Cup (+65 ans) : rencontres disputées habituellement en semaine (Lundi à Vendredi, sans conflit week-end).';
+    if (!isWeekday) {
+      return {
+        isValidDay: true,
+        dayName,
+        isSaturday,
+        isSunday,
+        alternationMessage,
+        warning: `Date atypique : La Baden Cup (+65 ans) se joue généralement en semaine. La date indiquée est un ${dayName} (autorisée si validée).`,
+      };
+    }
+    return {
+      isValidDay: true,
+      dayName,
+      isSaturday,
+      isSunday,
+      alternationMessage,
+    };
+  }
+
+  // Règle 1 : CHAMPIONNATS SENIORS+ (Vétérans +35, +45, +55...)
   // Hommes et Femmes jouent le MÊME week-end (le dimanche), et il n'y a PAS de compétition jeunes.
   if (format.isSeniorsPlus) {
-    const alternationMessage = 'Week-end Seniors+ (+35, +45...) : Hommes et Femmes jouent le même week-end (dimanche). Pas de championnat jeunes.';
-    
-    if (!isSunday) {
+    const expected = format.expectedDay;
+    const alternationMessage =
+      expected === 'Samedi'
+        ? 'Seniors+ : règle configurée sur le Samedi.'
+        : 'Week-end Seniors+ (+35, +45, +55...) : Hommes et Femmes jouent le même week-end (dimanche).';
+
+    const matchesExpected = expected === 'Samedi' ? isSaturday : isSunday;
+    if (!matchesExpected) {
       return {
         isValidDay: false,
         dayName,
         isSaturday,
         isSunday,
         alternationMessage,
-        warning: `Attention : Les championnats Seniors+ se jouent le DIMANCHE. La date indiquée est un ${dayName} (accord préalable requis en cas de dérogation).`,
+        warning: `Date atypique : Les championnats Seniors+ se jouent habituellement le ${expected.toUpperCase()}. La date indiquée est un ${dayName} (autorisée si validée).`,
       };
     }
 
@@ -624,14 +657,16 @@ export function validateMatchDateAndSchedule(
 
   // Contrôle jour attendu Jeunes
   if (format.isJeunes) {
-    if (!isSaturday) {
+    const expected = format.expectedDay;
+    const matchesExpected = expected === 'Dimanche' ? isSunday : isSaturday;
+    if (!matchesExpected) {
       return {
         isValidDay: false,
         dayName,
         isSaturday,
         isSunday,
         alternationMessage,
-        warning: `Attention : Les championnats Jeunes se disputent le SAMEDI. La date indiquée est un ${dayName}.`,
+        warning: `Date atypique : Les championnats Jeunes se disputent habituellement le ${expected.toUpperCase()}. La date indiquée est un ${dayName} (autorisée si validée).`,
       };
     }
 
@@ -643,7 +678,7 @@ export function validateMatchDateAndSchedule(
         isSaturday,
         isSunday,
         alternationMessage,
-        warning: `Attention au calendrier FFT Bretagne : Ce samedi correspond normalement au tour des Garçons (le dimanche qui suit est le week-end des Seniors Femmes). Les Filles jouent normalement le week-end des Hommes.`,
+        warning: `Note calendrier FFT Bretagne : Ce samedi correspond normalement au tour des Garçons (le dimanche qui suit est le week-end des Seniors Femmes). Les Filles jouent normalement le week-end des Hommes.`,
       };
     }
 
@@ -654,7 +689,7 @@ export function validateMatchDateAndSchedule(
         isSaturday,
         isSunday,
         alternationMessage,
-        warning: `Attention au calendrier FFT Bretagne : Ce samedi correspond normalement au tour des Filles (le dimanche qui suit est le week-end des Seniors Hommes). Les Garçons jouent normalement le week-end des Femmes.`,
+        warning: `Note calendrier FFT Bretagne : Ce samedi correspond normalement au tour des Filles (le dimanche qui suit est le week-end des Seniors Hommes). Les Garçons jouent normalement le week-end des Femmes.`,
       };
     }
 
@@ -667,15 +702,17 @@ export function validateMatchDateAndSchedule(
     };
   }
 
-  // Contrôle jour attendu Seniors (Dimanche)
-  if (!isSunday) {
+  // Contrôle jour attendu Seniors (Dimanche par défaut, ou Samedi si règle personnalisée)
+  const expectedSeniorDay = format.expectedDay;
+  const matchesSeniorExpected = expectedSeniorDay === 'Samedi' ? isSaturday : isSunday;
+  if (!matchesSeniorExpected) {
     return {
       isValidDay: false,
       dayName,
       isSaturday,
       isSunday,
       alternationMessage,
-      warning: `Attention : Les championnats Seniors se jouent le DIMANCHE. La date indiquée est un ${dayName}.`,
+      warning: `Date atypique : Les championnats Seniors se jouent habituellement le ${expectedSeniorDay.toUpperCase()}. La date indiquée est un ${dayName} (autorisée si validée).`,
     };
   }
 
@@ -863,3 +900,74 @@ export function sanitizeCompositionForFormat(
 
   return sanitized;
 }
+
+function formatDateObjFr(d: Date): string {
+  const day = String(d.getDate()).padStart(2, '0');
+  const month = String(d.getMonth() + 1).padStart(2, '0');
+  const year = d.getFullYear();
+  return `${day}/${month}/${year}`;
+}
+
+/**
+ * Calcule la date par défaut d'une rencontre selon les règles du championnat
+ * lorsqu'aucune date réelle n'a encore été validée :
+ * - Jeunes (règle Samedi) : si la date brute FFT indique le Dimanche du week-end, replace sur le Samedi.
+ * - Seniors / Seniors+ hors Baden Cup (règle Dimanche) : si la date brute FFT indique le Samedi du week-end, replace sur le Dimanche.
+ * - Baden Cup / Semaine : conserve le jour de semaine tel quel (pas de bascule forcée sur Samedi/Dimanche).
+ */
+export function getRuleBasedMatchDate(rencontre: Rencontre): string {
+  const normRaw = normalizeDateString(rencontre.dateRencontre);
+  const dateObj = parseDateToJs(normRaw);
+  if (!dateObj) return rencontre.dateRencontre || '';
+
+  const format = getCompetitionFormat(rencontre, { formatReduit: rencontre.composition?.formatReduit });
+  const dayOfWeek = dateObj.getDay(); // 0 = Dimanche, 6 = Samedi
+
+  if (format.expectedDay === 'Samedi' && dayOfWeek === 0) {
+    const sat = new Date(dateObj);
+    sat.setDate(sat.getDate() - 1);
+    return formatDateObjFr(sat);
+  }
+
+  if (format.expectedDay === 'Dimanche' && dayOfWeek === 6) {
+    const sun = new Date(dateObj);
+    sun.setDate(sun.getDate() + 1);
+    return formatDateObjFr(sun);
+  }
+
+  return normRaw;
+}
+
+/**
+ * Indique si une rencontre possède une date réelle validée ou explicitement modifiée
+ * par le capitaine/admin (prioritaire sur la règle par défaut).
+ */
+export function isMatchDateValidatedOverride(rencontre: Rencontre): boolean {
+  const comp = rencontre.composition;
+  if (!comp?.dateRencontreValidee) return false;
+
+  const normValidated = normalizeDateString(comp.dateRencontreValidee);
+  if (!normValidated || !parseDateToJs(normValidated)) return false;
+
+  const logisticsValidated = Boolean(
+    comp.logistiqueValidee ||
+      (typeof comp.logistiqueValidee !== 'boolean' && comp.valideParCapitaine)
+  );
+  if (logisticsValidated) return true;
+
+  const normRaw = normalizeDateString(rencontre.dateRencontre);
+  return Boolean(normRaw && normValidated !== normRaw);
+}
+
+/**
+ * Retourne la date effective à utiliser pour le planning, le calendrier, le tri et les conflits :
+ * 1. Date réelle validée/modifiée (`composition.dateRencontreValidee`) si présente et active
+ * 2. Sinon, date placée selon la règle du championnat (`getRuleBasedMatchDate`)
+ */
+export function getEffectiveMatchDate(rencontre: Rencontre): string {
+  if (isMatchDateValidatedOverride(rencontre)) {
+    return normalizeDateString(rencontre.composition!.dateRencontreValidee!);
+  }
+  return getRuleBasedMatchDate(rencontre);
+}
+

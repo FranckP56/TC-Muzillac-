@@ -47,7 +47,7 @@ import {
 } from '../types/tennis';
 import { checkFFT2027Eligibility } from '../utils/fftEligibility';
 import { getNextFftMonthlyRankingRelease, getWeeklyScheduleInfo } from '../utils/fftCalendar';
-import { getCompetitionFormat, validateMatchDateAndSchedule } from '../utils/competitionFormats';
+import { getCompetitionFormat, getEffectiveMatchDate, validateMatchDateAndSchedule } from '../utils/competitionFormats';
 import { getEffectiveMatchVenueInfo, computeMatchRotationSchedule } from '../utils/matchScheduling';
 import { normalizeDateString, parseDateToJs, isBadenCupMatch } from '../utils/dateUtils';
 import {
@@ -144,8 +144,8 @@ export const isMatchFinished = (r: Rencontre): boolean => {
   if (s.includes('termin') || s.includes('joué') || s.includes('fini') || s.includes('victoire') || s.includes('défaite')) {
     return true;
   }
-  // 4. Date dépassée (la date de la rencontre est strictement antérieure à aujourd'hui)
-  const normDate = normalizeDateString(r.dateRencontre);
+  // 4. Date dépassée (la date effective de la rencontre est strictement antérieure à aujourd'hui)
+  const normDate = normalizeDateString(getEffectiveMatchDate(r));
   const matchDate = parseDateToJs(normDate);
   if (matchDate) {
     const today = new Date();
@@ -490,8 +490,9 @@ export const RencontresTab: React.FC<RencontresTabProps> = ({
         const equipe = (r.numeroEquipe || '').toLowerCase();
         const division = (r.division || '').toLowerCase();
         const libelle = (r.libelleHomologation || '').toLowerCase();
-        const dateStr = (r.dateRencontre || '').toLowerCase();
-        if (!adverse.includes(q) && !accueil.includes(q) && !capitaine.includes(q) && !equipe.includes(q) && !division.includes(q) && !libelle.includes(q) && !dateStr.includes(q)) {
+        const dateStr = (getEffectiveMatchDate(r) || r.dateRencontre || '').toLowerCase();
+        const rawDateStr = (r.dateRencontre || '').toLowerCase();
+        if (!adverse.includes(q) && !accueil.includes(q) && !capitaine.includes(q) && !equipe.includes(q) && !division.includes(q) && !libelle.includes(q) && !dateStr.includes(q) && !rawDateStr.includes(q)) {
           return false;
         }
       }
@@ -532,8 +533,8 @@ export const RencontresTab: React.FC<RencontresTabProps> = ({
 
       return true;
     }).sort((a, b) => {
-      const normA = normalizeDateString(a.dateRencontre);
-      const normB = normalizeDateString(b.dateRencontre);
+      const normA = normalizeDateString(getEffectiveMatchDate(a));
+      const normB = normalizeDateString(getEffectiveMatchDate(b));
       const dateA = parseDateToJs(normA)?.getTime() || 0;
       const dateB = parseDateToJs(normB)?.getTime() || 0;
       if (dateA !== dateB) return dateA - dateB;
@@ -625,7 +626,7 @@ export const RencontresTab: React.FC<RencontresTabProps> = ({
     const monthEnd = new Date(calendarMonth.year, calendarMonth.month + 1, 0, 23, 59, 59, 999);
 
     filteredRencontres.forEach((r) => {
-      const normDate = normalizeDateString(r.dateRencontre) || 'Date inconnue';
+      const normDate = normalizeDateString(getEffectiveMatchDate(r)) || 'Date inconnue';
       const jsDate = parseDateToJs(normDate);
       if (viewMode === 'calendrier') {
         if (
@@ -956,7 +957,7 @@ export const RencontresTab: React.FC<RencontresTabProps> = ({
   const selectedDayMatches = useMemo(() => {
     if (viewMode !== 'calendrier' || !selectedCalendarDate) return [];
     return filteredRencontres
-      .filter((r) => normalizeDateString(r.dateRencontre) === selectedCalendarDate)
+      .filter((r) => normalizeDateString(getEffectiveMatchDate(r)) === selectedCalendarDate)
       .sort((a, b) => {
         const jA = parseJourneeNum(a.journee);
         const jB = parseJourneeNum(b.journee);
@@ -1987,6 +1988,19 @@ export const RencontresTab: React.FC<RencontresTabProps> = ({
                         <Clock className={`w-3 h-3 shrink-0 ${isLogisticsValidated ? 'text-emerald-400' : 'text-zinc-500'}`} />
                         <span>{isLogisticsValidated ? matchHour : 'Date & heure'}</span>
                       </span>
+                      {(() => {
+                        const rawNorm = normalizeDateString(r.dateRencontre);
+                        const effNorm = normalizeDateString(getEffectiveMatchDate(r));
+                        if (!rawNorm || !effNorm || rawNorm === effNorm) return null;
+                        return (
+                          <span
+                            className="text-[10px] px-2 py-0.5 rounded-lg bg-zinc-800/60 text-zinc-400 border border-zinc-700/50 tabular-nums"
+                            title={`Date initiale du calendrier FFT : ${rawNorm}`}
+                          >
+                            Prévue {rawNorm.slice(0, 5)}
+                          </span>
+                        );
+                      })()}
 
                       {/* 2. Composition */}
                       {compStatus.isValidated ? (

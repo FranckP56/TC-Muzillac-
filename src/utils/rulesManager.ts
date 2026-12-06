@@ -204,10 +204,17 @@ export function findRuleForRencontre(rencontre: Rencontre, rulesList?: Champions
     return rules.find(r => r.id === 'jeunes_11_18') || null;
   }
 
-  // 2. Seniors+
+  // 2. Baden Cup (+65 en semaine) puis Seniors+
+  const isBadenCup =
+    youthText.includes('baden') ||
+    (youthText.includes('65') && (youthText.includes('cup') || youthText.includes('coupe') || youthText.includes('semaine') || youthText.includes('+65') || youthText.includes('65 ans')));
+
+  if (isBadenCup) {
+    return rules.find(r => r.id === 'baden_cup_65') || rules.find(r => r.id === 'seniors_plus') || null;
+  }
+
   const isSeniorsPlus =
     normCat.includes('+') ||
-    youthText.includes('baden') ||
     youthText.includes('veteran') ||
     youthText.includes('senior+') ||
     /(?:^|[^\d])\+?(35|45|55|65|70|75)(?:[^\d]|$)/.test(youthText);

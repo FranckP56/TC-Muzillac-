@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { Rencontre, Adherent, ClubInfo, JoueurDisponibilite, DisponibiliteStatut, PreferenceJeu, CreneauPrefere } from '../types/tennis';
 import { filterLicenciesMuzillac, isNonPlayingBureauMember } from '../utils/licencies';
+import { getEffectiveMatchDate } from '../utils/competitionFormats';
 
 interface SondageDisponibilitesModalProps {
   rencontre: Rencontre | null;
@@ -159,8 +160,9 @@ export const SondageDisponibilitesModal: React.FC<SondageDisponibilitesModalProp
   // Génération du texte de message type (SMS / WhatsApp / Mail)
   const invitationMessage = useMemo(() => {
     const heure = rencontre.composition?.heureDebut || '14:00';
+    const dateEffective = getEffectiveMatchDate(rencontre) || rencontre.dateRencontre;
     const lieu = rencontre.composition?.lieuRencontre || (rencontre.clubAccueilNom.toLowerCase().includes('muzillac') ? 'Clos des Moines (Muzillac)' : `${rencontre.clubAccueilNom} (Déplacement)`);
-    return `🎾 SONDAGE INTERCLUBS TCM 🎾\nRencontre : ${rencontre.numeroEquipe} vs ${rencontre.clubVisiteurNom}\n📅 Date : ${rencontre.dateRencontre} à partir de ${heure}\n📍 Lieu : ${lieu}\n\nMerci de répondre rapidement pour tes disponibilités :\n1. Dispo ? (Oui / Non / Incertain)\n2. Prêt pour : Simple seul, Double seul ou Simple & Double ?\n3. Créneaux : Matin (9h) ou Après-midi (14h) ?\n\nMerci d'avance pour l'équipe !`;
+    return `🎾 SONDAGE INTERCLUBS TCM 🎾\nRencontre : ${rencontre.numeroEquipe} vs ${rencontre.clubVisiteurNom}\n📅 Date : ${dateEffective} à partir de ${heure}\n📍 Lieu : ${lieu}\n\nMerci de répondre rapidement pour tes disponibilités :\n1. Dispo ? (Oui / Non / Incertain)\n2. Prêt pour : Simple seul, Double seul ou Simple & Double ?\n3. Créneaux : Matin (9h) ou Après-midi (14h) ?\n\nMerci d'avance pour l'équipe !`;
   }, [rencontre]);
 
   const handleCopyInvitation = () => {
@@ -210,7 +212,7 @@ export const SondageDisponibilitesModal: React.FC<SondageDisponibilitesModalProp
                 </span>
                 <span className="text-xs text-orange-400 font-bold flex items-center gap-1">
                   <Calendar className="w-3.5 h-3.5" />
-                  {rencontre.dateRencontre}
+                  {getEffectiveMatchDate(rencontre) || rencontre.dateRencontre}
                 </span>
                 <span className="text-xs text-zinc-300 font-bold flex items-center gap-1">
                   <Clock className="w-3.5 h-3.5 text-zinc-400" />
