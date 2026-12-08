@@ -26,6 +26,11 @@ import {
   CreditCard,
   Bell,
   Send,
+  CalendarOff,
+  Trash2,
+  Plus,
+  HelpCircle,
+  XCircle,
 } from 'lucide-react';
 import {
   Adherent,
@@ -34,16 +39,23 @@ import {
   ClubInfo,
   CourseGroupSchedule,
   DatesCalendrierMap,
+  DisponibiliteStatut,
+  JoueurDisponibilite,
+  JoueurIndisponibilite,
+  PreferenceJeu,
   Rencontre,
 } from '../types/tennis';
 import { getEffectiveMatchDate } from '../utils/competitionFormats';
 import {
+  deleteAdherentIndisponibiliteRemote,
   getSeasonExpirationLabel,
   licencesMatch,
   logoutAdherentSessionRemote,
   normalizeEmailKey,
   normalizeLicenceKey,
   requestAdherentOtp,
+  saveAdherentDisponibiliteRemote,
+  saveAdherentIndisponibiliteRemote,
   updateMinorParentRemote,
   verifyAdherentOtp,
 } from '../services/adherentPortal';
@@ -51,7 +63,7 @@ import {
   buildAttestationPdfFile,
   computeDeterministicAttestationPricing,
 } from '../utils/attestationUtils';
-import { parseDateToJs } from '../utils/dateUtils';
+import { normalizeDateString, parseDateToJs } from '../utils/dateUtils';
 import { getEffectiveMatchVenueInfo } from '../utils/matchScheduling';
 import { toFrDateKey } from '../utils/courseSchedule';
 import {
@@ -59,6 +71,16 @@ import {
   getUpcomingCourseSessionsForAdherent,
   hasAssignedCourseGroup,
 } from '../utils/pushTargeting';
+import {
+  DateDisponibilitesMap,
+  EligibleDateGroup,
+  getEligibleUpcomingMatchesForAdherent,
+  groupEligibleMatchesByDate,
+  isDateWithinPeriod,
+  makeDateDispoKey,
+  matchesAdherentRecord,
+  resolvePlayerAvailabilityForDate,
+} from '../utils/matchAvailability';
 import { safeParsePushJsonResponse } from '../hooks/usePushNotifications';
 import { AttestationDocument } from './AttestationDocument';
 
@@ -78,6 +100,12 @@ interface MonEspaceTabProps {
   courses?: CourseGroupSchedule[];
   datesCalendrier?: DatesCalendrierMap;
   events?: ClubEvent[];
+  indisponibilites?: JoueurIndisponibilite[];
+  dateDisponibilites?: DateDisponibilitesMap;
+  onDateDisponibiliteSaved?: (dateFr: string, dispo: JoueurDisponibilite) => void;
+  onDisponibiliteSaved?: (rencontreId: string, dispo: JoueurDisponibilite) => void;
+  onIndisponibiliteSaved?: (indispo: JoueurIndisponibilite) => void;
+  onIndisponibiliteDeleted?: (id: string) => void;
 }
 
 interface PlayerConvocationItem {
@@ -112,6 +140,11 @@ export const MonEspaceTab: React.FC<MonEspaceTabProps> = ({
   courses = [],
   datesCalendrier,
   events = [],
+  indisponibilites = [],
+  dateDisponibilites = {},
+  onDateDisponibiliteSaved,
+  onIndisponibiliteSaved,
+  onIndisponibiliteDeleted,
 }) => {
   // Étapes d'authentification
   const [licenceInput, setLicenceInput] = useState<string>('');
@@ -148,6 +181,21 @@ export const MonEspaceTab: React.FC<MonEspaceTabProps> = ({
   const [absenceMotif, setAbsenceMotif] = useState<string>('');
   const [isSendingAbsence, setIsSendingAbsence] = useState<boolean>(false);
   const [absenceFeedback, setAbsenceFeedback] = useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
+
+  // Périodes d'indisponibilité matchs (blessure / absence prolongée)
+  const [showPeriodForm, setShowPeriodForm] = useState<boolean>(false);
+  const [periodDateDebutIso, setPeriodDateDebutIso] = useState<string>(() =>
+    new Date().toISOString().slice(0, 10)
+  );
+  const [periodDateFinIso, setPeriodDateFinIso] = useState<string>('');
+  const [periodMotif, setPeriodMotif] = useState<string>('Blessure');
+  const [periodComment, setPeriodComment] = useState<string>('');
+  const [isSavingPeriod, setIsSavingPeriod] = useState<boolean>(false);
+  const [deletingPeriodId, setDeletingPeriodId] = useState<string | null>(null);
+  const [periodFeedback, setPeriodFeedback] = useState<{
     type: 'success' | 'error';
     message: string;
   } | null>(null);
@@ -225,6 +273,9 @@ export const MonEspaceTab: React.FC<MonEspaceTabProps> = ({
     setAbsenceFeedback(null);
     setShowAbsenceForm(false);
     setAbsenceMotif('');
+    setPeriodFeedback(null);
+    setShowPeriodForm(false);
+    setPeriodComment('');
   }, [activeProfile?.id, activeProfile?.licence, activeProfile?.representantLegal]);
 
   const isAssignedToCourse = useMemo(
@@ -525,6 +576,197 @@ export const MonEspaceTab: React.FC<MonEspaceTabProps> = ({
 
     return { upcomingConvocations: upcoming, pastConvocations: past };
   }, [activeProfile, rencontres, adherents, clubInfo]);
+
+  const eligibleUpcomingMatches = useMemo(() => {
+    if (!activeProfile) return [];
+    return getEligibleUpcomingMatchesForAdherent(activeProfile, rencontres, clubInfo, saison);
+  }, [activeProfile, rencontres, clubInfo, saison]);
+
+  const eligibleDateGroups = useMemo(() => {
+    if (!activeProfile) return [];
+    return groupEligibleMatchesByDate(activeProfile, rencontres, clubInfo, saison);
+  }, [activeProfile, rencontres, clubInfo, saison]);
+
+  const activePlayerIndispos = useMemo(() => {
+    if (!activeProfile) return [];
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    return indisponibilites
+      .filter((p) => matchesAdherentRecord(activeProfile, p))
+      .filter((p) => {
+        const dEnd = parseDateToJs(normalizeDateString(p.dateFin));
+        return !dEnd || dEnd.getTime() >= today.getTime();
+      })
+      .sort((a, b) => {
+        const ta = parseDateToJs(normalizeDateString(a.dateDebut))?.getTime() || 0;
+        const tb = parseDateToJs(normalizeDateString(b.dateDebut))?.getTime() || 0;
+        return ta - tb;
+      });
+  }, [activeProfile, indisponibilites]);
+
+  const pendingEligibleCount = useMemo(() => {
+    if (!activeProfile) return 0;
+    return eligibleDateGroups.filter(
+      (g) =>
+        resolvePlayerAvailabilityForDate(
+          activeProfile,
+          g.dateFr,
+          g.matches,
+          indisponibilites,
+          dateDisponibilites
+        ).statut === 'non_repondu'
+    ).length;
+  }, [activeProfile, eligibleDateGroups, indisponibilites, dateDisponibilites]);
+
+  const previewPeriodImpactedDates = useMemo(() => {
+    if (!periodDateDebutIso || !periodDateFinIso || eligibleDateGroups.length === 0) {
+      return [];
+    }
+    const dStart = new Date(`${periodDateDebutIso}T12:00:00`);
+    const dEnd = new Date(`${periodDateFinIso}T12:00:00`);
+    if (Number.isNaN(dStart.getTime()) || Number.isNaN(dEnd.getTime()) || dEnd < dStart) {
+      return [];
+    }
+    const startFr = toFrDateKey(dStart);
+    const endFr = toFrDateKey(dEnd);
+    return eligibleDateGroups.filter((g) => isDateWithinPeriod(g.dateFr, startFr, endFr));
+  }, [periodDateDebutIso, periodDateFinIso, eligibleDateGroups]);
+
+  const handleSaveIndisponibilitePeriod = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!session || !activeProfile) return;
+    setPeriodFeedback(null);
+
+    if (!periodDateDebutIso || !periodDateFinIso) {
+      setPeriodFeedback({
+        type: 'error',
+        message: 'Veuillez renseigner une date de début et une date de fin.',
+      });
+      return;
+    }
+
+    const dStart = new Date(`${periodDateDebutIso}T12:00:00`);
+    const dEnd = new Date(`${periodDateFinIso}T12:00:00`);
+    if (Number.isNaN(dStart.getTime()) || Number.isNaN(dEnd.getTime()) || dEnd < dStart) {
+      setPeriodFeedback({
+        type: 'error',
+        message: 'La date de fin doit être postérieure ou égale à la date de début.',
+      });
+      return;
+    }
+
+    const dateDebutFr = toFrDateKey(dStart);
+    const dateFinFr = toFrDateKey(dEnd);
+
+    setIsSavingPeriod(true);
+    try {
+      const res = await saveAdherentIndisponibiliteRemote(
+        {
+          sessionToken: session.sessionToken,
+          licence: activeProfile.licence,
+          adherentId: activeProfile.id,
+          dateDebut: dateDebutFr,
+          dateFin: dateFinFr,
+          motif: periodMotif,
+          commentaire: periodComment,
+        },
+        gasUrl
+      );
+
+      if (!res.success || !res.indisponibilite) {
+        setPeriodFeedback({
+          type: 'error',
+          message: res.error || "Impossible d'enregistrer cette période d'indisponibilité.",
+        });
+        return;
+      }
+
+      onIndisponibiliteSaved?.(res.indisponibilite);
+
+      const impacted = eligibleUpcomingMatches.filter((r) => {
+        const mDate = normalizeDateString(getEffectiveMatchDate(r) || r.dateRencontre);
+        return isDateWithinPeriod(mDate, dateDebutFr, dateFinFr);
+      });
+
+      let pushMsg = '';
+      if (impacted.length > 0) {
+        try {
+          const pushRes = await fetch('/api/push-absence', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              mode: 'match_period_unavailable',
+              adherentSessionToken: session.sessionToken,
+              adherentLicence: activeProfile.licence,
+              dateDebut: dateDebutFr,
+              dateFin: dateFinFr,
+              motif: periodMotif + (periodComment.trim() ? ` (${periodComment.trim()})` : ''),
+              impactedMatches: impacted.map((r) => ({
+                rencontreId: r.id,
+                equipeLabel: r.numeroEquipe,
+                dateRencontre: getEffectiveMatchDate(r) || r.dateRencontre,
+              })),
+            }),
+          });
+          const pushData = await safeParsePushJsonResponse(pushRes);
+          if (pushRes.ok && pushData?.success) {
+            pushMsg =
+              Number(pushData.sent || 0) > 0
+                ? ` Capitaine(s) alerté(s) par Push (${pushData.sent} appareil(s)).`
+                : ` Rencontre(s) mise(s) à jour pour le(s) capitaine(s) (Push non activé sur leur appareil).`;
+          }
+        } catch {
+          // Ne pas bloquer la confirmation locale si le push échoue
+        }
+      }
+
+      const impactedDatesCount = eligibleDateGroups.filter((g) =>
+        isDateWithinPeriod(g.dateFr, dateDebutFr, dateFinFr)
+      ).length;
+
+      setPeriodFeedback({
+        type: 'success',
+        message: `Période enregistrée du ${dateDebutFr} au ${dateFinFr} (${impactedDatesCount} date${
+          impactedDatesCount > 1 ? 's' : ''
+        } concernée${impactedDatesCount > 1 ? 's' : ''}).${pushMsg}`,
+      });
+      setPeriodComment('');
+      setPeriodDateFinIso('');
+      setShowPeriodForm(false);
+    } finally {
+      setIsSavingPeriod(false);
+    }
+  };
+
+  const handleDeleteIndisponibilitePeriod = async (id: string) => {
+    if (!session || !activeProfile) return;
+    setDeletingPeriodId(id);
+    setPeriodFeedback(null);
+    try {
+      const res = await deleteAdherentIndisponibiliteRemote(
+        {
+          sessionToken: session.sessionToken,
+          licence: activeProfile.licence,
+          id,
+        },
+        gasUrl
+      );
+      if (!res.success) {
+        setPeriodFeedback({
+          type: 'error',
+          message: res.error || "Impossible de supprimer cette période d'indisponibilité.",
+        });
+        return;
+      }
+      onIndisponibiliteDeleted?.(id);
+      setPeriodFeedback({
+        type: 'success',
+        message: 'Période d’indisponibilité supprimée.',
+      });
+    } finally {
+      setDeletingPeriodId(null);
+    }
+  };
 
   const handleRequestOtp = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
@@ -1102,10 +1344,23 @@ export const MonEspaceTab: React.FC<MonEspaceTabProps> = ({
             }`}
           >
             <Trophy className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
-            <span className="truncate">Convocations</span>
-            {upcomingConvocations.length > 0 && (
-              <span className="font-mono tabular-nums text-[10px] sm:text-[11px] font-black px-1 sm:px-1.5 py-0.5 rounded-md bg-black/30 shrink-0">
-                {upcomingConvocations.length}
+            <span className="truncate">
+              Matchs<span className="hidden sm:inline"> &amp; Dispos</span>
+            </span>
+            {(pendingEligibleCount > 0 || upcomingConvocations.length > 0) && (
+              <span
+                title={
+                  pendingEligibleCount > 0
+                    ? `${pendingEligibleCount} date(s) à renseigner`
+                    : `${upcomingConvocations.length} convocation(s) à venir`
+                }
+                className={`font-mono tabular-nums text-[10px] sm:text-[11px] font-black px-1 sm:px-1.5 py-0.5 rounded-md shrink-0 ${
+                  pendingEligibleCount > 0
+                    ? 'bg-amber-500/25 text-amber-200'
+                    : 'bg-black/30'
+                }`}
+              >
+                {pendingEligibleCount > 0 ? pendingEligibleCount : upcomingConvocations.length}
               </span>
             )}
           </button>
@@ -1644,27 +1899,267 @@ export const MonEspaceTab: React.FC<MonEspaceTabProps> = ({
       )}
 
       {/* ==================================================================== */}
-      {/* VOLET 3 : MES CONVOCATIONS D'ÉQUIPE                                  */}
+      {/* VOLET 3 : MATCHS, DISPONIBILITÉS & CONVOCATIONS D'ÉQUIPE            */}
       {/* ==================================================================== */}
       {activeSubTab === 'convocations' && (
-        <div className="space-y-4">
+        <div className="space-y-5">
+          {/* BLOC A : PÉRIODES D'INDISPONIBILITÉ (BLESSURE / ABSENCE) */}
+          <div className="bg-[#141820] border border-[#252b37] rounded-3xl p-5 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2">
+                  <CalendarOff className="w-4 h-4 text-rose-400 shrink-0" />
+                  <h2 className="font-heading font-black text-white text-base">
+                    Blessure ou absence prolongée
+                  </h2>
+                </div>
+                <p className="text-xs text-zinc-400">
+                  Indiquez une période (ex. blessé jusqu&apos;au…) pour prévenir vos capitaines et
+                  mettre à jour toutes les rencontres concernées automatiquement.
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setShowPeriodForm((v) => !v);
+                  setPeriodFeedback(null);
+                }}
+                className="min-h-[44px] px-4 rounded-2xl bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-100 text-xs font-bold inline-flex items-center justify-center gap-2 transition cursor-pointer shrink-0 whitespace-nowrap"
+              >
+                <Plus className="w-4 h-4 text-rose-400" />
+                <span>{showPeriodForm ? 'Fermer le formulaire' : 'Signaler blessure / absence'}</span>
+              </button>
+            </div>
+
+            {showPeriodForm && (
+              <form
+                onSubmit={handleSaveIndisponibilitePeriod}
+                className="p-4 rounded-2xl bg-[#0b0e14] border border-zinc-800 space-y-3"
+              >
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="space-y-1">
+                    <label className="block text-[11px] font-bold text-zinc-400">
+                      À partir du
+                    </label>
+                    <input
+                      type="date"
+                      value={periodDateDebutIso}
+                      onChange={(e) => setPeriodDateDebutIso(e.target.value)}
+                      required
+                      className="w-full min-h-[44px] px-3 rounded-xl bg-[#141820] border border-zinc-700 text-white text-xs focus:border-[#FF6D00] outline-none"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="block text-[11px] font-bold text-zinc-400">
+                      Indisponible jusqu&apos;au
+                    </label>
+                    <input
+                      type="date"
+                      value={periodDateFinIso}
+                      min={periodDateDebutIso}
+                      onChange={(e) => setPeriodDateFinIso(e.target.value)}
+                      required
+                      className="w-full min-h-[44px] px-3 rounded-xl bg-[#141820] border border-zinc-700 text-white text-xs focus:border-[#FF6D00] outline-none"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="block text-[11px] font-bold text-zinc-400">
+                      Motif
+                    </label>
+                    <select
+                      value={periodMotif}
+                      onChange={(e) => setPeriodMotif(e.target.value)}
+                      className="w-full min-h-[44px] px-3 rounded-xl bg-[#141820] border border-zinc-700 text-white text-xs focus:border-[#FF6D00] outline-none"
+                    >
+                      <option value="Blessure">Blessure</option>
+                      <option value="Vacances">Vacances / Congés</option>
+                      <option value="Professionnel">Déplacement professionnel</option>
+                      <option value="Autre">Autre empêchement</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="flex flex-col sm:flex-row gap-2.5">
+                  <input
+                    type="text"
+                    value={periodComment}
+                    onChange={(e) => setPeriodComment(e.target.value)}
+                    maxLength={180}
+                    placeholder="Précision pour le capitaine (ex. entorse cheville, reprise prévue juin)..."
+                    className="flex-1 min-h-[44px] px-3.5 rounded-xl bg-[#141820] border border-zinc-700 text-white text-xs focus:border-[#FF6D00] outline-none"
+                  />
+                  <button
+                    type="submit"
+                    disabled={isSavingPeriod}
+                    className="min-h-[44px] px-5 rounded-xl bg-[#E65100] hover:brightness-110 text-white text-xs font-black flex items-center justify-center gap-2 transition cursor-pointer disabled:opacity-50 shrink-0 whitespace-nowrap"
+                  >
+                    {isSavingPeriod ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <Save className="w-4 h-4" />
+                    )}
+                    <span>Enregistrer &amp; prévenir</span>
+                  </button>
+                </div>
+
+                {periodDateFinIso && (
+                  <p className="text-[11px] text-zinc-400">
+                    {previewPeriodImpactedDates.length > 0 ? (
+                      <>
+                        Couvre{' '}
+                        <strong className="text-rose-300 font-mono tabular-nums">
+                          {previewPeriodImpactedDates.length}
+                        </strong>{' '}
+                        date{previewPeriodImpactedDates.length > 1 ? 's' : ''} de championnat (
+                        {previewPeriodImpactedDates
+                          .slice(0, 4)
+                          .map((g) => g.dateFr)
+                          .join(', ')}
+                        {previewPeriodImpactedDates.length > 4 ? '…' : ''}) — alerte Push envoyée au(x) capitaine(s).
+                      </>
+                    ) : (
+                      'Aucune de vos dates de championnat à venir ne tombe sur ces dates.'
+                    )}
+                  </p>
+                )}
+              </form>
+            )}
+
+            {periodFeedback && (
+              <div
+                className={`p-3 rounded-2xl border text-xs font-medium flex items-center gap-2 ${
+                  periodFeedback.type === 'success'
+                    ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                    : 'bg-rose-500/10 border-rose-500/30 text-rose-300'
+                }`}
+              >
+                {periodFeedback.type === 'success' ? (
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                ) : (
+                  <AlertTriangle className="w-4 h-4 shrink-0" />
+                )}
+                <span>{periodFeedback.message}</span>
+              </div>
+            )}
+
+            {activePlayerIndispos.length > 0 && (
+              <div className="space-y-2">
+                {activePlayerIndispos.map((ind) => {
+                  const impactedDatesCount = eligibleDateGroups.filter((g) =>
+                    isDateWithinPeriod(g.dateFr, ind.dateDebut, ind.dateFin)
+                  ).length;
+                  return (
+                    <div
+                      key={ind.id}
+                      className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 p-3.5 rounded-2xl bg-rose-500/10 border border-rose-500/30"
+                    >
+                      <div className="space-y-0.5 min-w-0">
+                        <div className="flex flex-wrap items-center gap-2 text-xs">
+                          <span className="font-black text-rose-300">{ind.motif}</span>
+                          <span className="text-zinc-500">·</span>
+                          <span className="text-zinc-200 font-mono tabular-nums font-bold">
+                            Du {ind.dateDebut} au {ind.dateFin}
+                          </span>
+                          {impactedDatesCount > 0 && (
+                            <span className="text-[11px] text-rose-200/80 tabular-nums">
+                              ({impactedDatesCount} date{impactedDatesCount > 1 ? 's' : ''})
+                            </span>
+                          )}
+                        </div>
+                        {ind.commentaire && (
+                          <p className="text-[11px] text-zinc-300 truncate">{ind.commentaire}</p>
+                        )}
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteIndisponibilitePeriod(ind.id)}
+                        disabled={deletingPeriodId === ind.id}
+                        className="min-h-[40px] px-3 rounded-xl bg-zinc-900/80 hover:bg-zinc-800 border border-zinc-700 text-zinc-200 text-xs font-bold inline-flex items-center justify-center gap-1.5 transition cursor-pointer shrink-0 disabled:opacity-50"
+                      >
+                        {deletingPeriodId === ind.id ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Trash2 className="w-3.5 h-3.5 text-rose-400" />
+                        )}
+                        <span>Fin d&apos;indisponibilité</span>
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* BLOC B : DISPONIBILITÉS POUR LES PROCHAINES DATES DE CHAMPIONNAT */}
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+              <div>
+                <h2 className="font-heading font-black text-white text-base">
+                  Mes prochaines dates de championnat ({eligibleDateGroups.length})
+                </h2>
+                <p className="text-xs text-zinc-400">
+                  Indiquez votre disponibilité une seule fois par journée. Tous les capitaines
+                  concernés y ont accès, et un passage sur Indisponible les prévient.
+                </p>
+              </div>
+              {eligibleDateGroups.length > 0 && (
+                <span className="text-xs font-mono tabular-nums font-bold text-zinc-300 bg-[#141820] border border-[#252b37] px-3 py-1.5 rounded-xl">
+                  {eligibleDateGroups.length - pendingEligibleCount} /{' '}
+                  {eligibleDateGroups.length} renseignée
+                  {eligibleDateGroups.length > 1 ? 's' : ''}
+                </span>
+              )}
+            </div>
+
+            {eligibleDateGroups.length === 0 ? (
+              <div className="bg-[#141820] border border-[#252b37] rounded-3xl p-6 text-center space-y-1.5">
+                <Calendar className="w-8 h-8 text-zinc-600 mx-auto" />
+                <p className="text-sm font-bold text-zinc-200">
+                  Aucune date à venir éligible pour votre profil
+                </p>
+                <p className="text-xs text-zinc-400">
+                  Vérifiez votre millésime de licence (type C ou W) si des journées interclubs sont
+                  programmées.
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {eligibleDateGroups.map((group) => (
+                  <DateDisponibiliteCard
+                    key={group.dateFr}
+                    group={group}
+                    adherent={activeProfile}
+                    indisponibilites={indisponibilites}
+                    dateDisponibilites={dateDisponibilites}
+                    sessionToken={session.sessionToken}
+                    gasUrl={gasUrl}
+                    onDateSaved={(dispo) => onDateDisponibiliteSaved?.(group.dateFr, dispo)}
+                  />
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* BLOC C : CONVOCATIONS & FEUILLES DE RENCONTRE */}
           {upcomingConvocations.length === 0 && pastConvocations.length === 0 ? (
-            <div className="bg-[#141820] border border-[#252b37] rounded-3xl p-8 text-center space-y-2">
-              <Trophy className="w-10 h-10 text-zinc-600 mx-auto" />
+            <div className="bg-[#141820] border border-[#252b37] rounded-3xl p-6 text-center space-y-2">
+              <Trophy className="w-9 h-9 text-zinc-600 mx-auto" />
               <h2 className="font-heading font-black text-white text-base">
-                Aucune convocation d&apos;équipe enregistrée
+                Aucune convocation confirmée pour l&apos;instant
               </h2>
               <p className="text-xs text-zinc-400 max-w-md mx-auto">
-                Dès qu&apos;un capitaine vous intégrera dans la composition d&apos;une rencontre
-                interclubs, tous les détails (horaire, lieu, coéquipiers) apparaîtront ici.
+                Dès qu&apos;un capitaine vous positionnera sur une feuille de rencontre, votre
+                horaire et lieu exacts apparaîtront ici.
               </p>
             </div>
           ) : (
-            <>
+            <div className="space-y-3 pt-1">
               {upcomingConvocations.length > 0 && (
                 <div className="space-y-3">
                   <h2 className="font-heading font-black text-white text-base px-1">
-                    Prochaines convocations ({upcomingConvocations.length})
+                    Mes convocations d&apos;équipe ({upcomingConvocations.length})
                   </h2>
 
                   {upcomingConvocations.map((item) => (
@@ -1687,7 +2182,7 @@ export const MonEspaceTab: React.FC<MonEspaceTabProps> = ({
                   >
                     {showPastConvocations
                       ? `Masquer l'historique (${pastConvocations.length})`
-                      : `Voir les rencontres passées (${pastConvocations.length})`}
+                      : `Voir mes rencontres passées (${pastConvocations.length})`}
                   </button>
 
                   {showPastConvocations && (
@@ -1704,7 +2199,7 @@ export const MonEspaceTab: React.FC<MonEspaceTabProps> = ({
                   )}
                 </div>
               )}
-            </>
+            </div>
           )}
         </div>
       )}
@@ -1944,3 +2439,340 @@ const ConvocationCard: React.FC<{
     </div>
   );
 };
+
+const DateDisponibiliteCard: React.FC<{
+  group: EligibleDateGroup;
+  adherent: Adherent;
+  indisponibilites: JoueurIndisponibilite[];
+  dateDisponibilites: DateDisponibilitesMap;
+  sessionToken: string;
+  gasUrl: string;
+  onDateSaved: (dispo: JoueurDisponibilite) => void;
+}> = ({
+  group,
+  adherent,
+  indisponibilites,
+  dateDisponibilites,
+  sessionToken,
+  gasUrl,
+  onDateSaved,
+}) => {
+  const resolved = resolvePlayerAvailabilityForDate(
+    adherent,
+    group.dateFr,
+    group.matches,
+    indisponibilites,
+    dateDisponibilites
+  );
+
+  const distinctCompetitions = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          group.matches
+            .map((m) => m.libelleHomologation || m.categorieAgeHomologation || m.sexeHomologation)
+            .filter(Boolean)
+        )
+      ),
+    [group.matches]
+  );
+
+  const [pref, setPref] = useState<PreferenceJeu>(resolved.preferenceJeu || 'simple_et_double');
+  const [comment, setComment] = useState<string>(resolved.rawDispo?.commentaire || '');
+  const [showDetails, setShowDetails] = useState<boolean>(false);
+  const [savingStatut, setSavingStatut] = useState<DisponibiliteStatut | null>(null);
+  const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(
+    null
+  );
+
+  useEffect(() => {
+    setPref(resolved.preferenceJeu || 'simple_et_double');
+    setComment(resolved.rawDispo?.commentaire || '');
+  }, [group.dateFr, resolved.preferenceJeu, resolved.rawDispo?.commentaire]);
+
+  const handleSelectStatut = async (statut: DisponibiliteStatut) => {
+    setSavingStatut(statut);
+    setFeedback(null);
+    try {
+      const saveRes = await saveAdherentDisponibiliteRemote(
+        {
+          sessionToken,
+          licence: adherent.licence,
+          adherentId: adherent.id,
+          rencontreId: makeDateDispoKey(group.dateFr),
+          dateRencontre: group.dateFr,
+          statut,
+          preferenceJeu: pref,
+          creneauPrefere: 'journee',
+          commentaire: comment,
+        },
+        gasUrl
+      );
+
+      if (!saveRes.success) {
+        setFeedback({
+          type: 'error',
+          message: saveRes.error || "Impossible d'enregistrer votre réponse.",
+        });
+        return;
+      }
+
+      const savedDispo: JoueurDisponibilite = saveRes.disponibilite || {
+        adherentId: adherent.id,
+        licence: adherent.licence,
+        nomPrenom: adherent.nomPrenom,
+        classement: adherent.dernierClassTennis,
+        statut,
+        preferenceJeu: pref,
+        creneauPrefere: 'journee',
+        commentaire: comment.trim() || undefined,
+        source: 'adherent',
+        dateReponse: new Date().toLocaleDateString('fr-FR'),
+        updatedAt: new Date().toISOString(),
+      };
+      onDateSaved(savedDispo);
+
+      if (statut === 'indisponible') {
+        const targetMatches =
+          group.assignedMatches.length > 0 ? group.assignedMatches : group.matches;
+        let pushText = '';
+        if (targetMatches.length > 0) {
+          try {
+            const payload =
+              targetMatches.length === 1
+                ? {
+                    mode: 'match_unavailable',
+                    adherentSessionToken: sessionToken,
+                    adherentLicence: adherent.licence,
+                    rencontreId: targetMatches[0].id,
+                    equipeLabel: targetMatches[0].numeroEquipe,
+                    dateRencontre: group.dateFr,
+                    motif: comment.trim() || 'Indisponible via Mon Espace',
+                  }
+                : {
+                    mode: 'match_period_unavailable',
+                    adherentSessionToken: sessionToken,
+                    adherentLicence: adherent.licence,
+                    dateDebut: group.dateFr,
+                    dateFin: group.dateFr,
+                    motif: comment.trim() || 'Indisponible via Mon Espace',
+                    impactedMatches: targetMatches.map((r) => ({
+                      rencontreId: r.id,
+                      equipeLabel: r.numeroEquipe,
+                      dateRencontre: getEffectiveMatchDate(r) || r.dateRencontre,
+                    })),
+                  };
+
+            const pushRes = await fetch('/api/push-absence', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(payload),
+            });
+            const pushData = await safeParsePushJsonResponse(pushRes);
+            if (pushRes.ok && pushData?.success && Number(pushData.sent || 0) > 0) {
+              pushText = ` Capitaine(s) prévenu(s) par Push (${pushData.sent} appareil(s)).`;
+            } else if (pushRes.ok && pushData?.success) {
+              pushText = ' Enregistré (Push non activé côté capitaine).';
+            }
+          } catch {
+            // Persistance déjà réussie même sans push
+          }
+        }
+        setFeedback({
+          type: 'success',
+          message: `Indisponibilité enregistrée.${pushText}`,
+        });
+      } else {
+        setFeedback({
+          type: 'success',
+          message:
+            statut === 'disponible'
+              ? 'Disponibilité enregistrée pour cette journée.'
+              : 'Réponse « Incertain » enregistrée pour cette journée.',
+        });
+      }
+    } finally {
+      setSavingStatut(null);
+    }
+  };
+
+  const teamCount = group.matches.length;
+
+  return (
+    <div className="bg-[#141820] border border-[#252b37] rounded-3xl p-4 sm:p-5 space-y-3.5">
+      <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2.5">
+        <div className="space-y-1 min-w-0">
+          <div className="flex flex-wrap items-baseline gap-2">
+            <h3 className="font-heading font-black text-white text-base sm:text-lg">
+              {group.dayLabel ? `${group.dayLabel} ` : ''}
+              <span className="font-mono tabular-nums text-orange-400">{group.dateFr}</span>
+            </h3>
+          </div>
+
+          <p className="text-xs text-zinc-400 truncate">
+            {distinctCompetitions.slice(0, 2).join(' · ')}
+            {distinctCompetitions.length > 2 ? '…' : ''}
+            {distinctCompetitions.length > 0 ? ' · ' : ''}
+            <span className="tabular-nums text-zinc-300 font-semibold">
+              {teamCount} {teamCount > 1 ? 'équipes concernées' : 'équipe concernée'}
+            </span>
+          </p>
+
+          {group.assignedMatches.length > 0 && (
+            <p className="text-xs font-bold text-orange-300">
+              Placé(e) sur la feuille :{' '}
+              {group.assignedMatches.map((m) => m.numeroEquipe).join(', ')}
+            </p>
+          )}
+        </div>
+
+        <div className="shrink-0">
+          <span
+            className={`px-2.5 py-1 rounded-xl border text-[11px] font-bold inline-flex items-center gap-1.5 ${
+              resolved.statut === 'disponible'
+                ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300'
+                : resolved.statut === 'incertain'
+                  ? 'bg-amber-500/15 border-amber-500/35 text-amber-300'
+                  : resolved.statut === 'indisponible'
+                    ? 'bg-rose-500/15 border-rose-500/35 text-rose-300'
+                    : 'bg-zinc-900 border-zinc-700 text-zinc-400'
+            }`}
+          >
+            {resolved.statut === 'disponible' && <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />}
+            {resolved.statut === 'incertain' && <HelpCircle className="w-3.5 h-3.5 shrink-0" />}
+            {resolved.statut === 'indisponible' && <XCircle className="w-3.5 h-3.5 shrink-0" />}
+            <span>
+              {resolved.statut === 'disponible'
+                ? 'Disponible'
+                : resolved.statut === 'incertain'
+                  ? 'Incertain'
+                  : resolved.statut === 'indisponible'
+                    ? resolved.activePeriod
+                      ? `Indisponible (${resolved.activePeriod.motif} jusqu'au ${resolved.activePeriod.dateFin})`
+                      : 'Indisponible'
+                    : 'À renseigner'}
+            </span>
+          </span>
+        </div>
+      </div>
+
+      {/* Boutons tactiles 3 états */}
+      <div className="grid grid-cols-3 gap-2">
+        <button
+          type="button"
+          disabled={savingStatut !== null}
+          onClick={() => handleSelectStatut('disponible')}
+          className={`min-h-[44px] px-2.5 py-2 rounded-2xl border text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer disabled:opacity-60 whitespace-nowrap ${
+            resolved.statut === 'disponible'
+              ? 'bg-emerald-500 text-zinc-950 border-emerald-400 shadow-sm'
+              : 'bg-[#0b0e14] border-zinc-800 text-zinc-300 hover:border-emerald-500/50 hover:text-emerald-300'
+          }`}
+        >
+          {savingStatut === 'disponible' ? (
+            <Loader2 className="w-4 h-4 animate-spin" />
+          ) : (
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+          )}
+          <span>Disponible</span>
+        </button>
+
+        <button
+          type="button"
+          disabled={savingStatut !== null}
+          onClick={() => handleSelectStatut('incertain')}
+          className={`min-h-[44px] px-2.5 py-2 rounded-2xl border text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer disabled:opacity-60 whitespace-nowrap ${
+            resolved.statut === 'incertain'
+              ? 'bg-amber-400 text-zinc-950 border-amber-300 shadow-sm'
+              : 'bg-[#0b0e14] border-zinc-800 text-zinc-300 hover:border-amber-500/50 hover:text-amber-300'
+          }`}
+        >
+          {savingStatut === 'incertain' ? (
+            <Loader2 className="w-4 h-4 animate-spin" />
+          ) : (
+            <HelpCircle className="w-4 h-4 shrink-0" />
+          )}
+          <span>Incertain</span>
+        </button>
+
+        <button
+          type="button"
+          disabled={savingStatut !== null}
+          onClick={() => handleSelectStatut('indisponible')}
+          className={`min-h-[44px] px-2.5 py-2 rounded-2xl border text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer disabled:opacity-60 whitespace-nowrap ${
+            resolved.statut === 'indisponible'
+              ? 'bg-rose-500 text-white border-rose-400 shadow-sm'
+              : 'bg-[#0b0e14] border-zinc-800 text-zinc-300 hover:border-rose-500/50 hover:text-rose-300'
+          }`}
+        >
+          {savingStatut === 'indisponible' ? (
+            <Loader2 className="w-4 h-4 animate-spin" />
+          ) : (
+            <XCircle className="w-4 h-4 shrink-0" />
+          )}
+          <span>Indisponible</span>
+        </button>
+      </div>
+
+      {/* Précisions optionnelles (préférence simple/double & commentaire) */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <button
+          type="button"
+          onClick={() => setShowDetails((v) => !v)}
+          className="text-[11px] font-bold text-zinc-400 hover:text-orange-400 transition cursor-pointer"
+        >
+          {showDetails
+            ? 'Masquer préférence & note'
+            : 'Préciser préférence (simple/double) ou laisser une note'}
+        </button>
+        {resolved.source === 'capitaine' && (
+          <span className="text-[11px] text-zinc-400">
+            Renseigné par un capitaine
+          </span>
+        )}
+      </div>
+
+      {showDetails && (
+        <div className="pt-2 border-t border-zinc-800/80 flex flex-col sm:flex-row gap-2">
+          <select
+            value={pref}
+            onChange={(e) => setPref(e.target.value as PreferenceJeu)}
+            className="min-h-[40px] px-3 rounded-xl bg-[#0b0e14] border border-zinc-700 text-zinc-200 text-xs focus:border-[#FF6D00] outline-none"
+          >
+            <option value="simple_et_double">Simple &amp; Double</option>
+            <option value="simple_seul">Simple uniquement</option>
+            <option value="double_seul">Double uniquement</option>
+          </select>
+          <input
+            type="text"
+            value={comment}
+            onChange={(e) => setComment(e.target.value)}
+            maxLength={180}
+            placeholder="Commentaire court pour les capitaines (ex. dispo à partir de 10h)..."
+            className="flex-1 min-h-[40px] px-3 rounded-xl bg-[#0b0e14] border border-zinc-700 text-white text-xs focus:border-[#FF6D00] outline-none"
+          />
+          {resolved.statut !== 'non_repondu' && (
+            <button
+              type="button"
+              disabled={savingStatut !== null}
+              onClick={() => handleSelectStatut(resolved.statut as DisponibiliteStatut)}
+              className="min-h-[40px] px-3.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 border border-zinc-600 text-white text-xs font-bold transition cursor-pointer shrink-0 whitespace-nowrap"
+            >
+              Enregistrer note
+            </button>
+          )}
+        </div>
+      )}
+
+      {feedback && (
+        <p
+          className={`text-[11px] font-semibold ${
+            feedback.type === 'success' ? 'text-emerald-300' : 'text-rose-300'
+          }`}
+        >
+          {feedback.message}
+        </p>
+      )}
+    </div>
+  );
+};
+

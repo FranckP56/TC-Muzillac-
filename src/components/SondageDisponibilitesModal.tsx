@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { 
   X, 
   Calendar, 
@@ -20,17 +20,21 @@ import {
   Send,
   UserCheck
 } from 'lucide-react';
-import { Rencontre, Adherent, ClubInfo, JoueurDisponibilite, DisponibiliteStatut, PreferenceJeu, CreneauPrefere } from '../types/tennis';
+import { Rencontre, Adherent, ClubInfo, JoueurDisponibilite, JoueurIndisponibilite, DisponibiliteStatut, PreferenceJeu, CreneauPrefere } from '../types/tennis';
 import { filterLicenciesMuzillac, isNonPlayingBureauMember } from '../utils/licencies';
 import { getEffectiveMatchDate } from '../utils/competitionFormats';
+import { DateDisponibilitesMap, resolvePlayerAvailabilityForMatch } from '../utils/matchAvailability';
 
 interface SondageDisponibilitesModalProps {
   rencontre: Rencontre | null;
   adherents: Adherent[];
   clubInfo?: ClubInfo;
+  indisponibilites?: JoueurIndisponibilite[];
+  dateDisponibilites?: DateDisponibilitesMap;
   isOpen: boolean;
   onClose: () => void;
   onUpdateDisponibilites: (rencontreId: string, disponibilites: JoueurDisponibilite[]) => void;
+  onUpdateSingleDisponibilite?: (rencontreId: string, dispo: JoueurDisponibilite) => void;
   onOpenComposition?: (rencontre: Rencontre) => void;
   saison?: string;
 }
@@ -39,25 +43,31 @@ export const SondageDisponibilitesModal: React.FC<SondageDisponibilitesModalProp
   rencontre,
   adherents,
   clubInfo,
+  indisponibilites = [],
+  dateDisponibilites = {},
   isOpen,
   onClose,
   onUpdateDisponibilites,
+  onUpdateSingleDisponibilite,
   onOpenComposition,
   saison = '2027',
 }) => {
-  if (!isOpen || !rencontre) return null;
-
   const [searchQuery, setSearchQuery] = useState('');
   const [filterStatut, setFilterStatut] = useState<'all' | DisponibiliteStatut | 'sans_reponse'>('all');
   const [copiedSms, setCopiedSms] = useState(false);
 
   // État local des réponses
   const [disponibilites, setDisponibilites] = useState<JoueurDisponibilite[]>(() => {
-    return rencontre.disponibilites || [];
+    return rencontre?.disponibilites || [];
   });
+
+  useEffect(() => {
+    setDisponibilites(rencontre?.disponibilites || []);
+  }, [rencontre?.id, rencontre?.disponibilites]);
 
   // Base des licenciés du club éligibles pour cette catégorie (saison active, hors membres du bureau non-joueurs)
   const licencies2027 = useMemo(() => {
+    if (!rencontre) return [];
     const list = filterLicenciesMuzillac(adherents, saison);
     const reqSex = rencontre.sexeHomologation;
     return list.filter(adh => {
@@ -68,36 +78,45 @@ export const SondageDisponibilitesModal: React.FC<SondageDisponibilitesModalProp
     });
   }, [adherents, clubInfo, rencontre, saison]);
 
-  // Map des réponses par ID adhérent
-  const dispoByAdhId = useMemo(() => {
-    const map = new Map<string, JoueurDisponibilite>();
-    disponibilites.forEach(d => map.set(d.adherentId, d));
+  const resolvedByAdhId = useMemo(() => {
+    const map = new Map<string, ReturnType<typeof resolvePlayerAvailabilityForMatch>>();
+    if (!rencontre) return map;
+    const syntheticRencontre: Rencontre = { ...rencontre, disponibilites };
+    licencies2027.forEach(adh => {
+      map.set(
+        adh.id,
+        resolvePlayerAvailabilityForMatch(adh, syntheticRencontre, indisponibilites, dateDisponibilites)
+      );
+    });
     return map;
-  }, [disponibilites]);
+  }, [licencies2027, rencontre, disponibilites, indisponibilites, dateDisponibilites]);
 
-  // Statistiques de réponses
+  // Statistiques de réponses (incluant périodes d'indisponibilité actives)
   const stats = useMemo(() => {
     let dispoCount = 0;
     let indispoCount = 0;
     let incertainCount = 0;
+    let sansReponse = 0;
     let simpleEtDouble = 0;
     let simpleSeul = 0;
     let doubleSeul = 0;
 
-    disponibilites.forEach(d => {
-      if (d.statut === 'disponible') {
+    licencies2027.forEach(adh => {
+      const resolved = resolvedByAdhId.get(adh.id);
+      const statut = resolved?.statut || 'non_repondu';
+      if (statut === 'disponible') {
         dispoCount++;
-        if (d.preferenceJeu === 'simple_et_double') simpleEtDouble++;
-        else if (d.preferenceJeu === 'simple_seul') simpleSeul++;
-        else if (d.preferenceJeu === 'double_seul') doubleSeul++;
-      } else if (d.statut === 'indisponible') {
+        if (resolved?.preferenceJeu === 'simple_et_double') simpleEtDouble++;
+        else if (resolved?.preferenceJeu === 'simple_seul') simpleSeul++;
+        else if (resolved?.preferenceJeu === 'double_seul') doubleSeul++;
+      } else if (statut === 'indisponible') {
         indispoCount++;
-      } else if (d.statut === 'incertain') {
+      } else if (statut === 'incertain') {
         incertainCount++;
+      } else {
+        sansReponse++;
       }
     });
-
-    const sansReponse = Math.max(0, licencies2027.length - disponibilites.length);
 
     return {
       dispoCount,
@@ -108,7 +127,7 @@ export const SondageDisponibilitesModal: React.FC<SondageDisponibilitesModalProp
       simpleSeul,
       doubleSeul,
     };
-  }, [disponibilites, licencies2027]);
+  }, [licencies2027, resolvedByAdhId]);
 
   // Mise à jour ou création d'une réponse
   const handleSetStatut = (
@@ -118,47 +137,72 @@ export const SondageDisponibilitesModal: React.FC<SondageDisponibilitesModalProp
     creneau: CreneauPrefere = 'journee',
     commentaire: string = ''
   ) => {
-    const existing = dispoByAdhId.get(adherent.id);
+    if (!rencontre) return;
+    const resolved = resolvedByAdhId.get(adherent.id);
+    const existing = resolved?.rawDispo;
     const updated: JoueurDisponibilite = {
       adherentId: adherent.id,
+      licence: adherent.licence || '',
       nomPrenom: adherent.nomPrenom,
       classement: adherent.dernierClassTennis,
       statut,
       preferenceJeu: existing?.preferenceJeu || pref,
       creneauPrefere: existing?.creneauPrefere || creneau,
+      motif: statut === 'indisponible' ? existing?.motif || resolved?.motif : undefined,
       commentaire: existing?.commentaire || commentaire,
       dateReponse: new Date().toLocaleDateString('fr-FR'),
+      source: 'capitaine',
+      updatedAt: new Date().toISOString(),
     };
 
-    const newDispos = disponibilites.filter(d => d.adherentId !== adherent.id);
+    const newDispos = disponibilites.filter(d => d.adherentId !== adherent.id && (!adherent.licence || d.licence !== adherent.licence));
     newDispos.push(updated);
     setDisponibilites(newDispos);
-    onUpdateDisponibilites(rencontre.id, newDispos);
+    if (onUpdateSingleDisponibilite) {
+      onUpdateSingleDisponibilite(rencontre.id, updated);
+    } else {
+      onUpdateDisponibilites(rencontre.id, newDispos);
+    }
   };
 
   const handleUpdateOption = (
-    adherentId: string, 
+    adherent: Adherent,
     field: 'preferenceJeu' | 'creneauPrefere' | 'commentaire',
     value: any
   ) => {
+    if (!rencontre) return;
+    let updatedItem: JoueurDisponibilite | null = null;
     const newDispos = disponibilites.map(d => {
-      if (d.adherentId === adherentId) {
-        return { ...d, [field]: value };
+      if (d.adherentId === adherent.id || (adherent.licence && d.licence === adherent.licence)) {
+        updatedItem = {
+          ...d,
+          licence: d.licence || adherent.licence || '',
+          [field]: value,
+          source: 'capitaine',
+          updatedAt: new Date().toISOString(),
+        };
+        return updatedItem;
       }
       return d;
     });
     setDisponibilites(newDispos);
-    onUpdateDisponibilites(rencontre.id, newDispos);
+    if (updatedItem && onUpdateSingleDisponibilite) {
+      onUpdateSingleDisponibilite(rencontre.id, updatedItem);
+    } else {
+      onUpdateDisponibilites(rencontre.id, newDispos);
+    }
   };
 
-  const handleRemoveDispo = (adherentId: string) => {
-    const newDispos = disponibilites.filter(d => d.adherentId !== adherentId);
+  const handleRemoveDispo = (adherent: Adherent) => {
+    if (!rencontre) return;
+    const newDispos = disponibilites.filter(d => d.adherentId !== adherent.id && (!adherent.licence || d.licence !== adherent.licence));
     setDisponibilites(newDispos);
     onUpdateDisponibilites(rencontre.id, newDispos);
   };
 
   // Génération du texte de message type (SMS / WhatsApp / Mail)
   const invitationMessage = useMemo(() => {
+    if (!rencontre) return '';
     const heure = rencontre.composition?.heureDebut || '14:00';
     const dateEffective = getEffectiveMatchDate(rencontre) || rencontre.dateRencontre;
     const lieu = rencontre.composition?.lieuRencontre || (rencontre.clubAccueilNom.toLowerCase().includes('muzillac') ? 'Clos des Moines (Muzillac)' : `${rencontre.clubAccueilNom} (Déplacement)`);
@@ -178,12 +222,15 @@ export const SondageDisponibilitesModal: React.FC<SondageDisponibilitesModalProp
       const matchQuery = !q || adh.nomPrenom.toLowerCase().includes(q) || adh.dernierClassTennis.toLowerCase().includes(q);
       if (!matchQuery) return false;
 
-      const resp = dispoByAdhId.get(adh.id);
+      const resolved = resolvedByAdhId.get(adh.id);
+      const statut = resolved?.statut || 'non_repondu';
       if (filterStatut === 'all') return true;
-      if (filterStatut === 'sans_reponse') return !resp;
-      return resp?.statut === filterStatut;
+      if (filterStatut === 'sans_reponse') return statut === 'non_repondu';
+      return statut === filterStatut;
     });
-  }, [licencies2027, searchQuery, filterStatut, dispoByAdhId]);
+  }, [licencies2027, searchQuery, filterStatut, resolvedByAdhId]);
+
+  if (!isOpen || !rencontre) return null;
 
   return (
     <div 
@@ -372,8 +419,9 @@ export const SondageDisponibilitesModal: React.FC<SondageDisponibilitesModalProp
         <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-2.5">
           {filteredLicencies.length > 0 ? (
             filteredLicencies.map((adherent) => {
-              const dispo = dispoByAdhId.get(adherent.id);
-              const statut = dispo?.statut;
+              const resolved = resolvedByAdhId.get(adherent.id);
+              const dispo = resolved?.rawDispo;
+              const statut = resolved?.statut === 'non_repondu' ? undefined : resolved?.statut;
 
               return (
                 <div
@@ -382,7 +430,7 @@ export const SondageDisponibilitesModal: React.FC<SondageDisponibilitesModalProp
                     statut === 'disponible'
                       ? 'bg-emerald-950/20 border-emerald-500/40 shadow-sm'
                       : statut === 'indisponible'
-                        ? 'bg-rose-950/15 border-rose-900/30 opacity-75'
+                        ? 'bg-rose-950/15 border-rose-900/30 opacity-85'
                         : statut === 'incertain'
                           ? 'bg-amber-950/20 border-amber-500/30'
                           : 'bg-[#151921] border-[#252b37] hover:border-zinc-700'
@@ -405,13 +453,18 @@ export const SondageDisponibilitesModal: React.FC<SondageDisponibilitesModalProp
                       </div>
 
                       <div className="min-w-0">
-                        <div className="flex items-center space-x-2">
+                        <div className="flex items-center space-x-2 flex-wrap gap-y-1">
                           <span className="font-heading font-black text-white text-sm truncate">
                             {adherent.nomPrenom}
                           </span>
                           <span className="px-2 py-0.2 rounded font-black bg-orange-500/15 text-orange-400 border border-orange-500/30 text-[10px]">
                             {adherent.dernierClassTennis}
                           </span>
+                          {resolved?.activePeriod && (
+                            <span className="px-2 py-0.5 rounded bg-rose-500/15 text-rose-300 border border-rose-500/35 text-[10px] font-bold">
+                              {resolved.activePeriod.motif} ({resolved.activePeriod.dateDebut} → {resolved.activePeriod.dateFin})
+                            </span>
+                          )}
                         </div>
                         <p className="text-[11px] text-zinc-400 flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5">
                           <span className="whitespace-nowrap">Licence {adherent.licence}</span>
@@ -470,7 +523,7 @@ export const SondageDisponibilitesModal: React.FC<SondageDisponibilitesModalProp
 
                       {dispo && (
                         <button
-                          onClick={() => handleRemoveDispo(adherent.id)}
+                          onClick={() => handleRemoveDispo(adherent)}
                           className="p-1.5 text-zinc-500 hover:text-rose-400 rounded-lg hover:bg-zinc-800 transition"
                           title="Réinitialiser la réponse"
                         >
@@ -490,7 +543,7 @@ export const SondageDisponibilitesModal: React.FC<SondageDisponibilitesModalProp
                         <label className="text-zinc-400 font-bold block mb-1">Préférence de jeu :</label>
                         <select
                           value={dispo.preferenceJeu || 'simple_et_double'}
-                          onChange={(e) => handleUpdateOption(adherent.id, 'preferenceJeu', e.target.value as PreferenceJeu)}
+                          onChange={(e) => handleUpdateOption(adherent, 'preferenceJeu', e.target.value as PreferenceJeu)}
                           className="w-full bg-black/50 border border-emerald-500/40 rounded-xl px-2 py-1 text-emerald-200 focus:outline-none"
                         >
                           <option value="simple_et_double">🎾 Simple ET Double (Les 2)</option>
@@ -504,7 +557,7 @@ export const SondageDisponibilitesModal: React.FC<SondageDisponibilitesModalProp
                         <label className="text-zinc-400 font-bold block mb-1">Créneau horaire :</label>
                         <select
                           value={dispo.creneauPrefere || 'journee'}
-                          onChange={(e) => handleUpdateOption(adherent.id, 'creneauPrefere', e.target.value as CreneauPrefere)}
+                          onChange={(e) => handleUpdateOption(adherent, 'creneauPrefere', e.target.value as CreneauPrefere)}
                           className="w-full bg-black/50 border border-emerald-500/40 rounded-xl px-2 py-1 text-emerald-200 focus:outline-none"
                         >
                           <option value="journee">☀️ Journée entière</option>
@@ -519,7 +572,7 @@ export const SondageDisponibilitesModal: React.FC<SondageDisponibilitesModalProp
                         <input
                           type="text"
                           value={dispo.commentaire || ''}
-                          onChange={(e) => handleUpdateOption(adherent.id, 'commentaire', e.target.value)}
+                          onChange={(e) => handleUpdateOption(adherent, 'commentaire', e.target.value)}
                           placeholder="Ex: Doit partir à 17h, covoiturage..."
                           className="w-full bg-black/50 border border-emerald-500/40 rounded-xl px-2.5 py-1 text-white placeholder-zinc-500 focus:outline-none"
                         />
@@ -534,7 +587,7 @@ export const SondageDisponibilitesModal: React.FC<SondageDisponibilitesModalProp
                       <input
                         type="text"
                         value={dispo.commentaire || ''}
-                        onChange={(e) => handleUpdateOption(adherent.id, 'commentaire', e.target.value)}
+                        onChange={(e) => handleUpdateOption(adherent, 'commentaire', e.target.value)}
                         placeholder="Raison de l'incertitude (ex: attente planning pro, blessure...)"
                         className="w-full bg-black/40 border border-amber-500/40 rounded-xl px-2.5 py-1 text-amber-200 placeholder-zinc-500 focus:outline-none"
                       />

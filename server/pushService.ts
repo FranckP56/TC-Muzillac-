@@ -896,9 +896,13 @@ export async function dispatchCourseAbsenceAlert(params: {
 export async function dispatchMatchUnavailabilityAlert(params: {
   adherentSessionToken: string;
   adherentLicence: string;
-  rencontreId: string;
-  equipeLabel: string;
-  dateRencontre: string;
+  mode?: 'match_unavailable' | 'match_period_unavailable';
+  rencontreId?: string;
+  equipeLabel?: string;
+  dateRencontre?: string;
+  dateDebut?: string;
+  dateFin?: string;
+  impactedMatches?: Array<{ rencontreId: string; equipeLabel: string; dateRencontre: string }>;
   motif?: string;
 }) {
   const vapid = getVapidConfig();
@@ -908,19 +912,117 @@ export async function dispatchMatchUnavailabilityAlert(params: {
 
   const sessionToken = String(params.adherentSessionToken || '').trim();
   const licence = String(params.adherentLicence || '').trim();
-  const dateRencontre = String(params.dateRencontre || '').trim().slice(0, 32);
-  const equipeLabel = String(params.equipeLabel || '').trim().slice(0, 80);
+  const mode = params.mode === 'match_period_unavailable' ? 'match_period_unavailable' : 'match_unavailable';
   const cleanMotif = String(params.motif || '')
     .trim()
     .replace(/[\r\n]+/g, ' ')
     .slice(0, 120);
 
-  if (!sessionToken || !licence || !dateRencontre) {
+  if (!sessionToken || !licence) {
+    throw new Error('Paramètres manquants pour prévenir le capitaine.');
+  }
+
+  webPush.setVapidDetails(vapid.subject, vapid.publicKey, vapid.privateKey);
+
+  if (mode === 'match_period_unavailable') {
+    const dateDebut = String(params.dateDebut || '').trim().slice(0, 20);
+    const dateFin = String(params.dateFin || '').trim().slice(0, 20);
+    const impactedMatches = Array.isArray(params.impactedMatches)
+      ? params.impactedMatches.slice(0, 25).map((m) => ({
+          rencontreId: String(m?.rencontreId || '').trim().slice(0, 60),
+          equipeLabel: String(m?.equipeLabel || '').trim().slice(0, 80),
+          dateRencontre: String(m?.dateRencontre || '').trim().slice(0, 32),
+        }))
+      : [];
+
+    if (!dateDebut || !dateFin || impactedMatches.length === 0) {
+      throw new Error('Période ou rencontres impactées manquantes pour prévenir le capitaine.');
+    }
+
+    const ctx = await callAppsScriptPost({
+      action: 'verifyAdherentMatchContext',
+      mode: 'match_period_unavailable',
+      sessionToken,
+      licence,
+      dateDebut,
+      dateFin,
+      impactedMatches,
+    });
+
+    const adherentNom = String(ctx?.adherentNomPrenom || 'Joueur').trim();
+    const captainLicences: string[] = Array.isArray(ctx?.captainLicences) ? ctx.captainLicences : [];
+    const captainNames: string[] = Array.isArray(ctx?.captainNames) ? ctx.captainNames : [];
+    const teamLabels: string[] = Array.isArray(ctx?.teamLabels) ? ctx.teamLabels : [];
+    const impactedCount = Number(ctx?.impactedCount) || impactedMatches.length;
+
+    const allSubs = await fetchSubscriptionsFromSheet();
+    const recipientMap = new Map<string, StoredPushSubscription>();
+    for (const sub of allSubs) {
+      const matchesCaptainLic =
+        sub.licence && captainLicences.some((lic) => licencesMatchServer(sub.licence, lic));
+      const matchesCaptainName =
+        sub.nomPrenom && captainNames.some((capNom) => namesLikelyMatch(sub.nomPrenom, capNom));
+      if (matchesCaptainLic || matchesCaptainName) {
+        recipientMap.set(sub.endpoint, sub);
+      }
+    }
+
+    const recipients = Array.from(recipientMap.values());
+    if (recipients.length === 0) {
+      return {
+        success: true,
+        targeted: 0,
+        sent: 0,
+        failed: 0,
+        expiredCleaned: 0,
+        captainNames,
+        teamLabels,
+      };
+    }
+
+    const isSingleDay = dateDebut === dateFin;
+    const title = isSingleDay
+      ? `Indisponibilité · ${adherentNom}`.slice(0, 120)
+      : `Indisponibilité matchs · ${adherentNom}`.slice(0, 120);
+    const body = (
+      isSingleDay
+        ? `${adherentNom} signale une indisponibilité pour le ${dateDebut}${
+            cleanMotif ? ` · Motif : ${cleanMotif}` : ''
+          }.`
+        : `${adherentNom} signale une indisponibilité du ${dateDebut} au ${dateFin} (${impactedCount} rencontre${
+            impactedCount > 1 ? 's' : ''
+          } concernée${impactedCount > 1 ? 's' : ''})${cleanMotif ? ` · Motif : ${cleanMotif}` : ''}.`
+    ).slice(0, 500);
+
+    const res = await sendToSubscriptions(recipients, {
+      title,
+      body,
+      url: '/?tab=rencontres',
+      tag: `tcm-match-period-${normalizeLicForFilter(licence)}-${dateFin.replace(/\D/g, '')}`,
+    });
+    const expiredCleaned = await cleanupExpiredEndpoints(res.expiredEndpoints);
+
+    return {
+      success: true,
+      targeted: recipients.length,
+      sent: res.sent,
+      failed: res.failed,
+      expiredCleaned,
+      captainNames,
+      teamLabels,
+    };
+  }
+
+  const dateRencontre = String(params.dateRencontre || '').trim().slice(0, 32);
+  const equipeLabel = String(params.equipeLabel || '').trim().slice(0, 80);
+
+  if (!dateRencontre) {
     throw new Error('Paramètres manquants pour prévenir le capitaine.');
   }
 
   const ctx = await callAppsScriptPost({
     action: 'verifyAdherentMatchContext',
+    mode: 'single',
     sessionToken,
     licence,
     rencontreId: String(params.rencontreId || '').trim().slice(0, 60),
@@ -933,7 +1035,6 @@ export async function dispatchMatchUnavailabilityAlert(params: {
   const captainLicences: string[] = Array.isArray(ctx?.captainLicences) ? ctx.captainLicences : [];
   const effectiveEquipe = String(ctx?.equipeLabel || equipeLabel || 'Équipe').trim();
 
-  webPush.setVapidDetails(vapid.subject, vapid.publicKey, vapid.privateKey);
   const allSubs = await fetchSubscriptionsFromSheet();
 
   const recipientMap = new Map<string, StoredPushSubscription>();

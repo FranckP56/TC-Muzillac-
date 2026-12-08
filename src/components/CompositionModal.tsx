@@ -35,10 +35,11 @@ import {
 } from 'lucide-react';
 import { formatJourneeLabel, formatMuzillacClubName, isComiteMorbihanBye, getComiteByeScore } from './RencontresTab';
 import { motion, AnimatePresence } from 'motion/react';
-import { Adherent, CapitaineEntry, ClubInfo, Rencontre, MatchComposition, FrozenPlayerSlot, UserRole } from '../types/tennis';
+import { Adherent, CapitaineEntry, ClubInfo, DisponibiliteStatut, JoueurDisponibilite, JoueurIndisponibilite, Rencontre, MatchComposition, FrozenPlayerSlot, UserRole } from '../types/tennis';
 import { checkFFT2027Eligibility, getRequiredSex, getYouthSurclassementLabel } from '../utils/fftEligibility';
 import { getRankingMeta, getRankingWeight, getDoubleRankingWeight, cleanRanking } from '../utils/ranking';
 import { checkSinglesRankingOrder, getNextFftMonthlyRankingRelease } from '../utils/fftCalendar';
+import { computeMatchAvailabilityGauge, DateDisponibilitesMap, resolvePlayerAvailabilityForMatch } from '../utils/matchAvailability';
 import { buildPersonalizedConvocationPayloads } from '../utils/pushTargeting';
 import type { SendStaffPushPayload, SendStaffPushResult, StaffPushTier } from '../hooks/usePushNotifications';
 import { 
@@ -117,6 +118,9 @@ interface CompositionModalProps {
   onSendPersonalizedPush?: (payload: SendStaffPushPayload) => Promise<SendStaffPushResult>;
   onAuthenticatePushSecret?: (secret: string) => Promise<{ ok: boolean; tier?: StaffPushTier; error?: string }>;
   onOpenPushModal?: () => void;
+  indisponibilites?: JoueurIndisponibilite[];
+  dateDisponibilites?: DateDisponibilitesMap;
+  onUpdateSingleDisponibilite?: (rencontreId: string, dispo: JoueurDisponibilite) => void;
 }
 
 type SlotKey = 
@@ -150,6 +154,9 @@ export const CompositionModal: React.FC<CompositionModalProps> = ({
   onSendPersonalizedPush,
   onAuthenticatePushSecret,
   onOpenPushModal,
+  indisponibilites = [],
+  dateDisponibilites = {},
+  onUpdateSingleDisponibilite,
 }) => {
   // Navigation / Slider entre rencontres selon les critères actifs
   const [direction, setDirection] = useState<number>(1);
@@ -640,32 +647,77 @@ export const CompositionModal: React.FC<CompositionModalProps> = ({
       })
       .map(adh => {
         const eligibility = checkFFT2027Eligibility(adh, rencontre, saison);
-        const dispo = (rencontre.disponibilites || []).find(d => d.adherentId === adh.id);
+        const resolvedDispo = resolvePlayerAvailabilityForMatch(
+          adh,
+          rencontre,
+          indisponibilites,
+          dateDisponibilites
+        );
         return {
           adherent: adh,
           eligibility,
           meta: getRankingMeta(adh.dernierClassTennis),
           weight: getRankingWeight(adh.dernierClassTennis),
-          dispo,
+          dispo: resolvedDispo.rawDispo,
+          resolvedDispo,
         };
       })
       .sort((a, b) => {
-        // 1. Statut sondage de disponibilité (Dispo > Incertain > Non répondu > Indispo)
-        const getScore = (d?: typeof a.dispo) => {
-          if (!d) return 0;
-          if (d.statut === 'disponible') return 2;
-          if (d.statut === 'incertain') return 1;
-          if (d.statut === 'indisponible') return -2;
+        // 1. Statut disponibilité résolu (Dispo > Incertain > Non répondu > Indispo/Blessé)
+        const getScore = (statut: string) => {
+          if (statut === 'disponible') return 2;
+          if (statut === 'incertain') return 1;
+          if (statut === 'indisponible') return -2;
           return 0;
         };
-        const scoreA = getScore(a.dispo);
-        const scoreB = getScore(b.dispo);
+        const scoreA = getScore(a.resolvedDispo.statut);
+        const scoreB = getScore(b.resolvedDispo.statut);
         if (scoreA !== scoreB) return scoreB - scoreA;
 
         // 2. Classement FFT décroissant
         return b.weight - a.weight;
       });
-  }, [adherents, clubInfo, rencontre, reqSex, saison]);
+  }, [adherents, clubInfo, dateDisponibilites, indisponibilites, rencontre, reqSex, saison]);
+
+  const liveAvailabilityGauge = useMemo(() => {
+    return computeMatchAvailabilityGauge(
+      rencontre,
+      adherents,
+      indisponibilites,
+      composition,
+      dateDisponibilites,
+      allRencontres || rencontresList || [],
+      saison
+    );
+  }, [rencontre, adherents, indisponibilites, composition, dateDisponibilites, allRencontres, rencontresList, saison]);
+
+  const handleCaptainToggleDisponibilite = useCallback(
+    (adherent: Adherent, statut: DisponibiliteStatut) => {
+      if (!onUpdateSingleDisponibilite) return;
+      const resolved = resolvePlayerAvailabilityForMatch(
+        adherent,
+        rencontre,
+        indisponibilites,
+        dateDisponibilites
+      );
+      const nextDispo: JoueurDisponibilite = {
+        adherentId: adherent.id,
+        licence: adherent.licence || '',
+        nomPrenom: adherent.nomPrenom,
+        classement: adherent.dernierClassTennis || 'NC',
+        statut,
+        preferenceJeu: resolved.rawDispo?.preferenceJeu || resolved.preferenceJeu || 'simple_et_double',
+        creneauPrefere: resolved.rawDispo?.creneauPrefere || resolved.creneauPrefere || 'journee',
+        motif: statut === 'indisponible' ? resolved.rawDispo?.motif || resolved.motif || 'Indisponible (capitaine)' : undefined,
+        commentaire: resolved.rawDispo?.commentaire,
+        dateReponse: new Date().toLocaleDateString('fr-FR'),
+        source: 'capitaine',
+        updatedAt: new Date().toISOString(),
+      };
+      onUpdateSingleDisponibilite(rencontre.id, nextDispo);
+    },
+    [dateDisponibilites, indisponibilites, onUpdateSingleDisponibilite, rencontre]
+  );
 
   // Vérifier les joueurs sélectionnés dans le format actif
   const selectedPlayerIds = useMemo(() => {
@@ -2238,6 +2290,63 @@ export const CompositionModal: React.FC<CompositionModalProps> = ({
                   )}
                 </div>
 
+                {/* Mini-jauge simplifiée des effectifs disponibles + placés */}
+                <div className="p-2.5 sm:px-3.5 rounded-2xl bg-[#0b0e14] border border-[#232934] space-y-1.5">
+                  <div className="flex items-center justify-between gap-2 flex-wrap text-[11px]">
+                    <div className="flex items-center gap-2 flex-wrap tabular-nums">
+                      <Users className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+                      <span className="text-zinc-300 font-bold">Effectif disponibilité :</span>
+                      <span
+                        className={`font-black ${
+                          liveAvailabilityGauge.status === 'complete'
+                            ? 'text-emerald-300'
+                            : liveAvailabilityGauge.status === 'close'
+                              ? 'text-amber-300'
+                              : 'text-rose-300'
+                        }`}
+                      >
+                        {liveAvailabilityGauge.count}/{liveAvailabilityGauge.requiredSingles} simples min
+                      </span>
+                      <span className="text-zinc-400">
+                        ({liveAvailabilityGauge.explicitAvailableCount} dispo déclaré{liveAvailabilityGauge.explicitAvailableCount > 1 ? 's' : ''} · {liveAvailabilityGauge.assignedValidCount} placé{liveAvailabilityGauge.assignedValidCount > 1 ? 's' : ''}
+                        {liveAvailabilityGauge.uncertainCount > 0 ? ` · ${liveAvailabilityGauge.uncertainCount} incertain${liveAvailabilityGauge.uncertainCount > 1 ? 's' : ''}` : ''}
+                        {liveAvailabilityGauge.unavailableCount > 0 ? ` · ${liveAvailabilityGauge.unavailableCount} indispo${liveAvailabilityGauge.unavailableCount > 1 ? 's' : ''}` : ''})
+                      </span>
+                    </div>
+                    <span
+                      className={`px-2 py-0.5 rounded-md text-[10px] font-black border tabular-nums ${
+                        liveAvailabilityGauge.status === 'complete'
+                          ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
+                          : liveAvailabilityGauge.status === 'close'
+                            ? 'bg-amber-500/15 text-amber-300 border-amber-500/35'
+                            : 'bg-rose-500/15 text-rose-300 border-rose-500/35'
+                      }`}
+                    >
+                      {liveAvailabilityGauge.label}
+                    </span>
+                  </div>
+                  <div className="h-1.5 w-full rounded-full bg-zinc-800 overflow-hidden">
+                    <div
+                      className={`h-full rounded-full transition-all duration-300 ${
+                        liveAvailabilityGauge.status === 'complete'
+                          ? 'bg-emerald-500'
+                          : liveAvailabilityGauge.status === 'close'
+                            ? 'bg-amber-500'
+                            : 'bg-rose-500'
+                      }`}
+                      style={{ width: `${liveAvailabilityGauge.percent}%` }}
+                    />
+                  </div>
+                  {liveAvailabilityGauge.unavailableAssignedPlayers.length > 0 && (
+                    <p className="text-[11px] font-bold text-rose-300 flex items-center gap-1.5">
+                      <AlertTriangle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                      <span>
+                        Attention : {liveAvailabilityGauge.unavailableAssignedPlayers.map((p) => `${p.nomPrenom}${p.motif ? ` (${p.motif})` : ''}`).join(', ')} est marqué indisponible pour cette date.
+                      </span>
+                    </p>
+                  )}
+                </div>
+
                 {(() => {
                   const playerSlots: {
                     key: SlotKey;
@@ -2281,6 +2390,8 @@ export const CompositionModal: React.FC<CompositionModalProps> = ({
                         const player = playerId ? adherentsById.get(playerId) : null;
                         const eligibility = player ? checkFFT2027Eligibility(player, rencontre, saison) : null;
                         const isSlotIneligible = eligibility && !eligibility.isEligible;
+                        const slotResolvedAvail = player ? resolvePlayerAvailabilityForMatch(player, rencontre, indisponibilites, dateDisponibilites) : null;
+                        const isSlotUnavailable = slotResolvedAvail?.statut === 'indisponible';
                         const surclassementNote = player ? getYouthSurclassementLabel(player, rencontre, saison) : null;
                         const isPickerOpen = canEdit && activeSlot?.key === slot.key;
 
@@ -2289,7 +2400,7 @@ export const CompositionModal: React.FC<CompositionModalProps> = ({
                             key={slot.key}
                             ref={isPickerOpen ? activeSlotRef : undefined}
                             className={`p-3 sm:px-4 flex flex-col gap-2 text-xs transition scroll-mt-4 ${
-                              isSlotIneligible
+                              isSlotIneligible || isSlotUnavailable
                                 ? 'bg-rose-950/25'
                                 : isPickerOpen
                                   ? 'bg-[#10141c] ring-1 ring-inset ring-[#E65100]/50'
@@ -2390,6 +2501,23 @@ export const CompositionModal: React.FC<CompositionModalProps> = ({
                               </div>
                             </div>
 
+                            {isSlotUnavailable && slotResolvedAvail && (
+                              <div className="ml-10 p-2 rounded-lg bg-rose-500/15 border border-rose-500/40 text-[10px] text-rose-200 space-y-0.5">
+                                <p className="font-black flex items-center gap-1">
+                                  <AlertTriangle className="w-3 h-3 text-rose-400 shrink-0" />
+                                  <span>
+                                    JOUEUR INDISPONIBLE : {slotResolvedAvail.motif || 'Absence signalée'}
+                                    {slotResolvedAvail.activePeriod
+                                      ? ` (jusqu'au ${slotResolvedAvail.activePeriod.dateFin})`
+                                      : ''}
+                                  </span>
+                                </p>
+                                {slotResolvedAvail.commentaire && (
+                                  <p className="text-rose-200/90">• {slotResolvedAvail.commentaire}</p>
+                                )}
+                              </div>
+                            )}
+
                             {isSlotIneligible && eligibility && (
                               <div className="ml-10 p-2 rounded-lg bg-rose-500/20 border border-rose-500/40 text-[10px] text-rose-200 space-y-0.5">
                                 <p className="font-black flex items-center gap-1">
@@ -2443,11 +2571,15 @@ export const CompositionModal: React.FC<CompositionModalProps> = ({
                                       const lic = (item.adherent.licence || '').toLowerCase();
                                       return name.includes(q) || rank.includes(q) || lic.includes(q);
                                     })
-                                    .map(({ adherent, dispo }) => {
+                                    .map(({ adherent, resolvedDispo }) => {
                                       const assignment = getPlayerAssignment(adherent, slot.key);
                                       const isDisabled = !!assignment?.isDisabled;
                                       const isCurrentSlot = !!assignment?.isCurrentSlot;
                                       const itemSurclassement = getYouthSurclassementLabel(adherent, rencontre, saison);
+                                      const availStatut = resolvedDispo.statut;
+                                      const periodDetail = resolvedDispo.activePeriod
+                                        ? `${resolvedDispo.activePeriod.motif} jusqu'au ${resolvedDispo.activePeriod.dateFin}`
+                                        : resolvedDispo.motif;
 
                                       return (
                                         <div
@@ -2456,12 +2588,14 @@ export const CompositionModal: React.FC<CompositionModalProps> = ({
                                             if (isDisabled) return;
                                             handleAssignPlayer(adherent, slot.key);
                                           }}
-                                          className={`p-2.5 rounded-xl border transition flex items-center justify-between gap-2 ${
+                                          className={`p-2.5 rounded-xl border transition flex items-center justify-between gap-2 flex-wrap sm:flex-nowrap ${
                                             isDisabled
                                               ? 'bg-[#0e1117] border-zinc-800/80 opacity-60 cursor-not-allowed select-none'
                                               : isCurrentSlot
                                                 ? 'bg-emerald-950/25 border-emerald-500/40 text-white cursor-default'
-                                                : 'bg-[#161a24] border-[#262c3a] hover:border-orange-500/60 hover:bg-[#1c2230] cursor-pointer group'
+                                                : availStatut === 'indisponible'
+                                                  ? 'bg-[#16131a] border-rose-500/25 hover:border-rose-500/50 cursor-pointer group'
+                                                  : 'bg-[#161a24] border-[#262c3a] hover:border-orange-500/60 hover:bg-[#1c2230] cursor-pointer group'
                                           }`}
                                           title={isDisabled ? assignment.details : `Assigner ${adherent.nomPrenom} à ${slot.label}`}
                                         >
@@ -2471,9 +2605,11 @@ export const CompositionModal: React.FC<CompositionModalProps> = ({
                                                 ? 'bg-zinc-800/80 text-zinc-500 border border-zinc-700'
                                                 : isCurrentSlot
                                                   ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
-                                                  : 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                                                  : availStatut === 'indisponible'
+                                                    ? 'bg-rose-500/15 text-rose-300 border border-rose-500/30'
+                                                    : 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
                                             }`}>
-                                              {isDisabled ? <Lock className="w-3 h-3 text-zinc-400" /> : isCurrentSlot ? <Check className="w-3 h-3 text-emerald-400" /> : '✓'}
+                                              {isDisabled ? <Lock className="w-3 h-3 text-zinc-400" /> : isCurrentSlot ? <Check className="w-3 h-3 text-emerald-400" /> : availStatut === 'indisponible' ? '!' : '✓'}
                                             </div>
 
                                             <div className="min-w-0 flex-1">
@@ -2489,17 +2625,26 @@ export const CompositionModal: React.FC<CompositionModalProps> = ({
                                                     {itemSurclassement}
                                                   </span>
                                                 )}
-                                                {dispo && (
+                                                {availStatut !== 'non_repondu' ? (
                                                   <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold border shrink-0 ${
-                                                    dispo.statut === 'disponible'
+                                                    availStatut === 'disponible'
                                                       ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
-                                                      : dispo.statut === 'incertain'
+                                                      : availStatut === 'incertain'
                                                         ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
                                                         : 'bg-rose-500/20 text-rose-300 border-rose-500/40'
                                                   }`}>
-                                                    {dispo.statut === 'disponible'
-                                                      ? `🟢 Dispo (${dispo.preferenceJeu === 'simple_et_double' ? 'S+D' : dispo.preferenceJeu === 'simple_seul' ? 'S' : 'D'})`
-                                                      : dispo.statut === 'incertain' ? '🟡 Incertain' : '🔴 Indispo'}
+                                                    {availStatut === 'disponible'
+                                                      ? `Dispo (${resolvedDispo.preferenceJeu === 'simple_et_double' ? 'S+D' : resolvedDispo.preferenceJeu === 'simple_seul' ? 'S' : 'D'})`
+                                                      : availStatut === 'incertain'
+                                                        ? 'Incertain'
+                                                        : periodDetail
+                                                          ? `Indispo · ${periodDetail}`
+                                                          : 'Indispo'}
+                                                    {resolvedDispo.source === 'capitaine' ? ' · Cap.' : ''}
+                                                  </span>
+                                                ) : (
+                                                  <span className="px-1.5 py-0.5 rounded text-[9px] font-medium bg-zinc-800/80 text-zinc-400 border border-zinc-700/60 shrink-0">
+                                                    Sans réponse
                                                   </span>
                                                 )}
                                               </div>
@@ -2510,16 +2655,76 @@ export const CompositionModal: React.FC<CompositionModalProps> = ({
                                                   <span className="truncate">{assignment.details}</span>
                                                 </p>
                                               ) : (
-                                                <p className="text-[10px] text-zinc-400 flex items-center gap-1.5 mt-0.5">
+                                                <p className="text-[10px] text-zinc-400 flex items-center gap-1.5 mt-0.5 truncate">
                                                   <span>Licence {adherent.licence} ({adherent.millesimeLicence || saison})</span>
                                                   <span>•</span>
                                                   <span>{adherent.ageSportif ? `${adherent.ageSportif} ans` : adherent.dateNaissance || 'TCM'}</span>
+                                                  {resolvedDispo.commentaire && (
+                                                    <>
+                                                      <span>•</span>
+                                                      <span className="text-zinc-300 truncate">{resolvedDispo.commentaire}</span>
+                                                    </>
+                                                  )}
                                                 </p>
                                               )}
                                             </div>
                                           </div>
 
-                                          <div className="shrink-0">
+                                          <div className="flex items-center gap-1.5 shrink-0 ml-auto">
+                                            {canEdit && onUpdateSingleDisponibilite && (
+                                              <div
+                                                className="inline-flex items-center rounded-lg bg-[#0b0e14] border border-zinc-700/80 p-0.5 gap-0.5"
+                                                onClick={(e) => e.stopPropagation()}
+                                                title="Déclarer ou modifier la disponibilité de ce joueur (message / appel reçu)"
+                                              >
+                                                <button
+                                                  type="button"
+                                                  onClick={(e) => {
+                                                    e.stopPropagation();
+                                                    handleCaptainToggleDisponibilite(adherent, 'disponible');
+                                                  }}
+                                                  className={`px-1.5 py-1 rounded text-[10px] font-bold transition cursor-pointer ${
+                                                    availStatut === 'disponible'
+                                                      ? 'bg-emerald-600 text-white'
+                                                      : 'text-zinc-400 hover:text-emerald-300 hover:bg-emerald-500/15'
+                                                  }`}
+                                                  title="Marquer Disponible"
+                                                >
+                                                  Dispo
+                                                </button>
+                                                <button
+                                                  type="button"
+                                                  onClick={(e) => {
+                                                    e.stopPropagation();
+                                                    handleCaptainToggleDisponibilite(adherent, 'incertain');
+                                                  }}
+                                                  className={`px-1.5 py-1 rounded text-[10px] font-bold transition cursor-pointer ${
+                                                    availStatut === 'incertain'
+                                                      ? 'bg-amber-600 text-white'
+                                                      : 'text-zinc-400 hover:text-amber-300 hover:bg-amber-500/15'
+                                                  }`}
+                                                  title="Marquer Incertain"
+                                                >
+                                                  ?
+                                                </button>
+                                                <button
+                                                  type="button"
+                                                  onClick={(e) => {
+                                                    e.stopPropagation();
+                                                    handleCaptainToggleDisponibilite(adherent, 'indisponible');
+                                                  }}
+                                                  className={`px-1.5 py-1 rounded text-[10px] font-bold transition cursor-pointer ${
+                                                    availStatut === 'indisponible'
+                                                      ? 'bg-rose-600 text-white'
+                                                      : 'text-zinc-400 hover:text-rose-300 hover:bg-rose-500/15'
+                                                  }`}
+                                                  title="Marquer Indisponible"
+                                                >
+                                                  Indispo
+                                                </button>
+                                              </div>
+                                            )}
+
                                             {isDisabled ? (
                                               <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-amber-500/20 text-amber-300 border border-amber-500/40 flex items-center gap-1">
                                                 <Lock className="w-2.5 h-2.5 text-amber-400 shrink-0" />

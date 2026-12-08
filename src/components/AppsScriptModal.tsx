@@ -52,6 +52,8 @@ function doGet(e) {
         evenements: getSheetRawValues('Evenements_Club'),
         coursGroupes: getSheetRawValues('Cours_Groupes'),
         datesCalendrier: getSheetRawValues('DatesCalendrier'),
+        disponibilites: getSheetRawValues('Disponibilites_Rencontres'),
+        indisponibilitesJoueurs: getSheetRawValues('Indisponibilites_Joueurs'),
         clubInfo: getClubInfoSheetValues()
       };
     } else if (action === 'getAdherents' || action === 'adherents') {
@@ -70,6 +72,10 @@ function doGet(e) {
       result = { success: true, data: getSheetRawValues('Cours_Groupes') };
     } else if (action === 'getDatesCalendrier' || action === 'datesCalendrier') {
       result = { success: true, data: getSheetRawValues('DatesCalendrier') };
+    } else if (action === 'getDisponibilites' || action === 'disponibilites') {
+      result = { success: true, data: getSheetRawValues('Disponibilites_Rencontres') };
+    } else if (action === 'getIndisponibilites' || action === 'indisponibilitesJoueurs') {
+      result = { success: true, data: getSheetRawValues('Indisponibilites_Joueurs') };
     } else if (action === 'getClubInfo' || action === 'clubinfo') {
       result = { success: true, data: getClubInfoSheetValues() };
     } else {
@@ -135,6 +141,14 @@ function doPost(e) {
       return createJsonResponse(handleVerifyAdherentAbsenceContext(json));
     } else if (action === 'verifyAdherentMatchContext') {
       return createJsonResponse(handleVerifyAdherentMatchContext(json));
+    } else if (action === 'saveAdherentDisponibilite') {
+      return createJsonResponse(handleSaveAdherentDisponibilite(json));
+    } else if (action === 'saveCaptainDisponibilite') {
+      return createJsonResponse(handleSaveCaptainDisponibilite(json));
+    } else if (action === 'saveAdherentIndisponibilite') {
+      return createJsonResponse(handleSaveAdherentIndisponibilite(json));
+    } else if (action === 'deleteAdherentIndisponibilite') {
+      return createJsonResponse(handleDeleteAdherentIndisponibilite(json));
     } else {
       return createJsonResponse({ success: false, error: 'Action inconnue : ' + action });
     }
@@ -1728,95 +1742,60 @@ function handleVerifyAdherentAbsenceContext(payload) {
   };
 }
 
-function handleVerifyAdherentMatchContext(payload) {
-  var ctx = verifyPortalSessionForPushGas(payload && payload.sessionToken, payload && payload.licence);
-  if (!ctx.ok) return { success: false, error: ctx.error };
-
-  var foundLic = ctx.match.rowLic;
-  var foundName = String(ctx.match.row[ctx.cols.nomPrenom] || '').trim();
-  var dateRencontre = String((payload && payload.dateRencontre) || '').trim().slice(0, 32);
-  var equipeLabel = String((payload && payload.equipeLabel) || '').trim().slice(0, 80);
-  var rencontreId = String((payload && payload.rencontreId) || '').trim();
-
-  if (!dateRencontre) {
-    return { success: false, error: 'Date de rencontre manquante.' };
-  }
-
-  var cache = CacheService.getScriptCache();
-  var cdKey = 'tcm_mabs_cd_' + getPortalOtpCacheKey(foundLic) + '_' + dateRencontre.replace(/[^a-zA-Z0-9]/g, '');
-  if (cache.get(cdKey)) {
-    return {
-      success: false,
-      error: 'Un empêchement a déjà été envoyé pour cette rencontre il y a moins de 60 secondes.'
-    };
-  }
-  cache.put(cdKey, '1', 60);
-
-  var rSheet = ctx.ss.getSheetByName('Rencontres');
+function resolveMatchCaptainFromSheetGas(rRows, rCols, adherentRows, adherentCols, rencontreId, dateRencontre, equipeLabel) {
   var captainNom = '';
   var captainEmails = [];
   var captainLicences = [];
   var effectiveEquipe = equipeLabel;
 
-  if (rSheet) {
-    var rRows = rSheet.getDataRange().getValues();
-    if (rRows.length > 1) {
-      var rHeaders = rRows[0].map(function(h) { return String(h || '').trim().toLowerCase(); });
-      var idxDate = getColIndexPortal(rHeaders, ['date de la rencontre', 'date'], 7);
-      var idxEq = getColIndexPortal(rHeaders, ["numéro de l'équipe", 'équipe', 'numero equipe'], 6);
-      var idxCapNom = getColIndexPortal(rHeaders, ['nom capitaine', 'capitaine'], 17);
-      var idxCapPrenom = getColIndexPortal(rHeaders, ['prénom capitaine', 'prenom capitaine'], 18);
-      var idxCapLic = getColIndexPortal(rHeaders, ['licence capitaine'], 19);
-      var idxCapMail = getColIndexPortal(rHeaders, ['mail capitaine', 'email capitaine'], 21);
+  if (rRows && rRows.length > 1) {
+    var normReqEq = normalizeTextForPushGas(equipeLabel);
+    var reqDateDigits = String(dateRencontre || '').replace(/\\D/g, '');
+    var matchIdIdx = -1;
+    var idParts = String(rencontreId || '').match(/(?:match|rencontre)-(\\d+)/);
+    if (idParts && idParts[1]) {
+      matchIdIdx = parseInt(idParts[1], 10);
+    }
 
-      var normReqEq = normalizeTextForPushGas(equipeLabel);
-      var reqDateDigits = dateRencontre.replace(/\\D/g, '');
-      var matchIdIdx = -1;
-      var idParts = rencontreId.match(/(?:match|rencontre)-(\\d+)/);
-      if (idParts && idParts[1]) {
-        matchIdIdx = parseInt(idParts[1], 10);
-      }
-
-      var targetRow = null;
-      if (matchIdIdx >= 1 && matchIdIdx < rRows.length) {
-        targetRow = rRows[matchIdIdx];
-      } else {
-        for (var i = 1; i < rRows.length; i++) {
-          var rowDate = rRows[i][idxDate];
-          var rowDateStr = '';
-          if (Object.prototype.toString.call(rowDate) === '[object Date]') {
-            rowDateStr = ('0' + rowDate.getDate()).slice(-2) + '/' + ('0' + (rowDate.getMonth() + 1)).slice(-2) + '/' + rowDate.getFullYear();
-          } else {
-            rowDateStr = String(rowDate || '').trim();
-          }
-          var rowDateDigits = rowDateStr.replace(/\\D/g, '');
-          var rowEq = idxEq >= 0 ? String(rRows[i][idxEq] || '').trim() : '';
-          var normRowEq = normalizeTextForPushGas(rowEq);
-          if (rowDateDigits === reqDateDigits && (!normReqEq || normRowEq === normReqEq || normReqEq.indexOf(normRowEq) !== -1)) {
-            targetRow = rRows[i];
-            break;
-          }
+    var targetRow = null;
+    if (matchIdIdx >= 1 && matchIdIdx < rRows.length) {
+      targetRow = rRows[matchIdIdx];
+    } else {
+      for (var i = 1; i < rRows.length; i++) {
+        var rowDate = rRows[i][rCols.idxDate];
+        var rowDateStr = '';
+        if (Object.prototype.toString.call(rowDate) === '[object Date]') {
+          rowDateStr = ('0' + rowDate.getDate()).slice(-2) + '/' + ('0' + (rowDate.getMonth() + 1)).slice(-2) + '/' + rowDate.getFullYear();
+        } else {
+          rowDateStr = String(rowDate || '').trim();
+        }
+        var rowDateDigits = rowDateStr.replace(/\\D/g, '');
+        var rowEq = rCols.idxEq >= 0 ? String(rRows[i][rCols.idxEq] || '').trim() : '';
+        var normRowEq = normalizeTextForPushGas(rowEq);
+        if (rowDateDigits === reqDateDigits && (!normReqEq || normRowEq === normReqEq || normReqEq.indexOf(normRowEq) !== -1)) {
+          targetRow = rRows[i];
+          break;
         }
       }
+    }
 
-      if (targetRow) {
-        var rEq = idxEq >= 0 ? String(targetRow[idxEq] || '').trim() : '';
-        if (rEq) effectiveEquipe = rEq;
-        var cNom = idxCapNom >= 0 ? String(targetRow[idxCapNom] || '').trim() : '';
-        var cPrenom = idxCapPrenom >= 0 ? String(targetRow[idxCapPrenom] || '').trim() : '';
-        captainNom = (cPrenom ? cPrenom + ' ' + cNom : cNom).trim();
-        var cLic = idxCapLic >= 0 ? normalizePortalLicence(targetRow[idxCapLic]) : '';
-        var cMail = idxCapMail >= 0 ? normalizePortalEmail(targetRow[idxCapMail]) : '';
-        if (cLic) captainLicences.push(cLic);
-        if (cMail) captainEmails.push(cMail);
-      }
+    if (targetRow) {
+      var rEq = rCols.idxEq >= 0 ? String(targetRow[rCols.idxEq] || '').trim() : '';
+      if (rEq) effectiveEquipe = rEq;
+      var cNom = rCols.idxCapNom >= 0 ? String(targetRow[rCols.idxCapNom] || '').trim() : '';
+      var cPrenom = rCols.idxCapPrenom >= 0 ? String(targetRow[rCols.idxCapPrenom] || '').trim() : '';
+      captainNom = (cPrenom ? cPrenom + ' ' + cNom : cNom).trim();
+      var cLic = rCols.idxCapLic >= 0 ? normalizePortalLicence(targetRow[rCols.idxCapLic]) : '';
+      var cMail = rCols.idxCapMail >= 0 ? normalizePortalEmail(targetRow[rCols.idxCapMail]) : '';
+      if (cLic) captainLicences.push(cLic);
+      if (cMail) captainEmails.push(cMail);
     }
   }
 
   if (captainNom || captainEmails.length > 0) {
     var resolvedLics = collectAdherentLicencesByNamesOrEmailsGas(
-      ctx.rows,
-      ctx.cols,
+      adherentRows,
+      adherentCols,
       captainNom ? [captainNom] : [],
       captainEmails
     );
@@ -1826,12 +1805,407 @@ function handleVerifyAdherentMatchContext(payload) {
   }
 
   return {
-    success: true,
-    adherentNomPrenom: foundName,
     captainNom: captainNom,
     captainLicences: captainLicences,
     equipeLabel: effectiveEquipe
   };
+}
+
+function handleVerifyAdherentMatchContext(payload) {
+  var ctx = verifyPortalSessionForPushGas(payload && payload.sessionToken, payload && payload.licence);
+  if (!ctx.ok) return { success: false, error: ctx.error };
+
+  var foundLic = ctx.match.rowLic;
+  var foundName = String(ctx.match.row[ctx.cols.nomPrenom] || '').trim();
+  var mode = String((payload && payload.mode) || 'single').trim();
+
+  var rSheet = ctx.ss.getSheetByName('Rencontres');
+  var rRows = rSheet ? rSheet.getDataRange().getValues() : [];
+  var rCols = { idxDate: 7, idxEq: 6, idxCapNom: 17, idxCapPrenom: 18, idxCapLic: 19, idxCapMail: 21 };
+  if (rRows.length > 1) {
+    var rHeaders = rRows[0].map(function(h) { return String(h || '').trim().toLowerCase(); });
+    rCols = {
+      idxDate: getColIndexPortal(rHeaders, ['date de la rencontre', 'date'], 7),
+      idxEq: getColIndexPortal(rHeaders, ["numéro de l'équipe", 'équipe', 'numero equipe'], 6),
+      idxCapNom: getColIndexPortal(rHeaders, ['nom capitaine', 'capitaine'], 17),
+      idxCapPrenom: getColIndexPortal(rHeaders, ['prénom capitaine', 'prenom capitaine'], 18),
+      idxCapLic: getColIndexPortal(rHeaders, ['licence capitaine'], 19),
+      idxCapMail: getColIndexPortal(rHeaders, ['mail capitaine', 'email capitaine'], 21)
+    };
+  }
+
+  var cache = CacheService.getScriptCache();
+
+  if (mode === 'match_period_unavailable') {
+    var impactedMatches = Array.isArray(payload && payload.impactedMatches) ? payload.impactedMatches : [];
+    if (impactedMatches.length === 0) {
+      return { success: false, error: 'Aucune rencontre impactée fournie.' };
+    }
+    var reqDateDebut = String((payload && payload.dateDebut) || '').replace(/[^a-zA-Z0-9]/g, '');
+    var reqDateFin = String((payload && payload.dateFin) || '').replace(/[^a-zA-Z0-9]/g, '');
+    var periodCdKey =
+      'tcm_mpabs_cd_' +
+      getPortalOtpCacheKey(foundLic) +
+      (reqDateDebut || reqDateFin ? '_' + reqDateDebut + '_' + reqDateFin : '');
+    if (cache.get(periodCdKey)) {
+      return {
+        success: false,
+        error: "Une alerte de période d'indisponibilité vient déjà d'être envoyée il y a moins de 60 secondes."
+      };
+    }
+    cache.put(periodCdKey, '1', 60);
+
+    var allCaptainLicences = [];
+    var allCaptainNames = [];
+    var teamLabels = [];
+    for (var m = 0; m < impactedMatches.length && m < 25; m++) {
+      var item = impactedMatches[m] || {};
+      var resCap = resolveMatchCaptainFromSheetGas(
+        rRows,
+        rCols,
+        ctx.rows,
+        ctx.cols,
+        String(item.rencontreId || ''),
+        String(item.dateRencontre || ''),
+        String(item.equipeLabel || '')
+      );
+      if (resCap.captainNom && allCaptainNames.indexOf(resCap.captainNom) === -1) {
+        allCaptainNames.push(resCap.captainNom);
+      }
+      if (resCap.equipeLabel && teamLabels.indexOf(resCap.equipeLabel) === -1) {
+        teamLabels.push(resCap.equipeLabel);
+      }
+      resCap.captainLicences.forEach(function(lic) {
+        if (allCaptainLicences.indexOf(lic) === -1) allCaptainLicences.push(lic);
+      });
+    }
+
+    return {
+      success: true,
+      adherentNomPrenom: foundName,
+      captainLicences: allCaptainLicences,
+      captainNames: allCaptainNames,
+      teamLabels: teamLabels,
+      impactedCount: impactedMatches.length
+    };
+  }
+
+  var dateRencontre = String((payload && payload.dateRencontre) || '').trim().slice(0, 32);
+  var equipeLabel = String((payload && payload.equipeLabel) || '').trim().slice(0, 80);
+  var rencontreId = String((payload && payload.rencontreId) || '').trim();
+
+  if (!dateRencontre) {
+    return { success: false, error: 'Date de rencontre manquante.' };
+  }
+
+  var cdKey = 'tcm_mabs_cd_' + getPortalOtpCacheKey(foundLic) + '_' + dateRencontre.replace(/[^a-zA-Z0-9]/g, '');
+  if (cache.get(cdKey)) {
+    return {
+      success: false,
+      error: 'Un empêchement a déjà été envoyé pour cette rencontre il y a moins de 60 secondes.'
+    };
+  }
+  cache.put(cdKey, '1', 60);
+
+  var resolved = resolveMatchCaptainFromSheetGas(
+    rRows,
+    rCols,
+    ctx.rows,
+    ctx.cols,
+    rencontreId,
+    dateRencontre,
+    equipeLabel
+  );
+
+  return {
+    success: true,
+    adherentNomPrenom: foundName,
+    captainNom: resolved.captainNom,
+    captainLicences: resolved.captainLicences,
+    equipeLabel: resolved.equipeLabel
+  };
+}
+
+function sanitizeAvailabilityTextGas(val, maxLen) {
+  var cleaned = String(val || '')
+    .replace(/[\\r\\n\\t]+/g, ' ')
+    .trim()
+    .replace(/^[=+\\-@]+/, '')
+    .slice(0, maxLen || 160);
+  return safeCellValue(cleaned);
+}
+
+function ensureDisponibilitesRencontresSheet() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sheet = ss.getSheetByName('Disponibilites_Rencontres');
+  if (!sheet) {
+    sheet = ss.insertSheet('Disponibilites_Rencontres');
+    sheet.appendRow([
+      'Cle',
+      'ID Rencontre',
+      'Date Rencontre',
+      'AdherentId',
+      'Licence',
+      'Nom Prenom',
+      'Classement',
+      'Statut',
+      'Preference Jeu',
+      'Creneau',
+      'Motif',
+      'Commentaire',
+      'Source',
+      'Date Reponse',
+      'UpdatedAt'
+    ]);
+    sheet.setFrozenRows(1);
+  }
+  return sheet;
+}
+
+function ensureIndisponibilitesJoueursSheet() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sheet = ss.getSheetByName('Indisponibilites_Joueurs');
+  if (!sheet) {
+    sheet = ss.insertSheet('Indisponibilites_Joueurs');
+    sheet.appendRow([
+      'ID',
+      'AdherentId',
+      'Licence',
+      'Nom Prenom',
+      'Date Debut',
+      'Date Fin',
+      'Motif',
+      'Commentaire',
+      'UpdatedAt'
+    ]);
+    sheet.setFrozenRows(1);
+  }
+  return sheet;
+}
+
+function upsertDisponibiliteRowGas(params) {
+  var rencontreId = String(params.rencontreId || '').trim().slice(0, 80);
+  var dateRencontre = String(params.dateRencontre || '').trim().slice(0, 32);
+  var adherentId = String(params.adherentId || '').trim().slice(0, 80);
+  var licence = normalizePortalLicence(params.licence || '');
+  var nomPrenom = String(params.nomPrenom || '').trim().slice(0, 120);
+  var classement = String(params.classement || '').trim().slice(0, 20);
+  var statut = String(params.statut || '').trim().toLowerCase();
+  var preferenceJeu = String(params.preferenceJeu || 'simple_et_double').trim();
+  var creneauPrefere = String(params.creneauPrefere || 'journee').trim();
+  var source = String(params.source || 'adherent').trim().toLowerCase() === 'capitaine' ? 'capitaine' : 'adherent';
+
+  if (!rencontreId) return { success: false, error: 'Identifiant de rencontre manquant.' };
+  if (['disponible', 'incertain', 'indisponible'].indexOf(statut) === -1) {
+    return { success: false, error: 'Statut de disponibilité invalide.' };
+  }
+  if (!adherentId && !licence && !nomPrenom) {
+    return { success: false, error: 'Joueur manquant.' };
+  }
+
+  var validPrefs = ['simple_et_double', 'simple_seul', 'double_seul'];
+  if (validPrefs.indexOf(preferenceJeu) === -1) preferenceJeu = 'simple_et_double';
+  var validCreneaux = ['journee', 'matin_9h', 'apres_midi_14h'];
+  if (validCreneaux.indexOf(creneauPrefere) === -1) creneauPrefere = 'journee';
+
+  var sheet = ensureDisponibilitesRencontresSheet();
+  var rows = sheet.getDataRange().getValues();
+  var normKey = rencontreId + '::' + (licence || adherentId || normalizeTextForPushGas(nomPrenom));
+  var nowIso = new Date().toISOString();
+  var dateReponse = Utilities.formatDate(new Date(), 'Europe/Paris', 'dd/MM/yyyy HH:mm');
+
+  var matchRowIdx = -1;
+  for (var i = 1; i < rows.length; i++) {
+    var rowKey = String(rows[i][0] || '').trim();
+    var rowMatchId = String(rows[i][1] || '').trim();
+    var rowAdhId = String(rows[i][3] || '').trim();
+    var rowLic = normalizePortalLicence(rows[i][4] || '');
+    var sameMatch = rowMatchId === rencontreId;
+    var samePlayer =
+      (licence && rowLic && licencesMatchPortal(licence, rowLic)) ||
+      (adherentId && rowAdhId && adherentId === rowAdhId);
+    if (rowKey === normKey || (sameMatch && samePlayer)) {
+      matchRowIdx = i;
+      break;
+    }
+  }
+
+  var rowArr = [
+    safeCellValue(normKey),
+    safeCellValue(rencontreId),
+    safeCellValue(dateRencontre),
+    safeCellValue(adherentId),
+    safeCellValue(licence),
+    sanitizeAvailabilityTextGas(nomPrenom, 120),
+    safeCellValue(classement),
+    safeCellValue(statut),
+    safeCellValue(preferenceJeu),
+    safeCellValue(creneauPrefere),
+    sanitizeAvailabilityTextGas(params.motif || '', 80),
+    sanitizeAvailabilityTextGas(params.commentaire || '', 220),
+    safeCellValue(source),
+    safeCellValue(dateReponse),
+    safeCellValue(nowIso)
+  ];
+
+  if (matchRowIdx >= 1) {
+    sheet.getRange(matchRowIdx + 1, 1, 1, rowArr.length).setValues([rowArr]);
+  } else {
+    sheet.appendRow(rowArr);
+  }
+
+  return {
+    success: true,
+    disponibilite: {
+      rencontreId: rencontreId,
+      adherentId: adherentId,
+      licence: licence,
+      nomPrenom: nomPrenom,
+      classement: classement,
+      statut: statut,
+      preferenceJeu: preferenceJeu,
+      creneauPrefere: creneauPrefere,
+      motif: String(params.motif || '').trim().replace(/^[=+\\-@]+/, '').slice(0, 80) || undefined,
+      commentaire: String(params.commentaire || '').trim().replace(/^[=+\\-@]+/, '').slice(0, 220) || undefined,
+      source: source,
+      dateReponse: dateReponse,
+      updatedAt: nowIso
+    }
+  };
+}
+
+function handleSaveAdherentDisponibilite(payload) {
+  var ctx = verifyPortalSessionForPushGas(payload && payload.sessionToken, payload && payload.licence);
+  if (!ctx.ok) return { success: false, error: ctx.error };
+
+  var foundLic = ctx.match.rowLic;
+  var foundName = String(ctx.match.row[ctx.cols.nomPrenom] || '').trim();
+  var foundClassement = ctx.cols.classement >= 0 ? String(ctx.match.row[ctx.cols.classement] || '').trim() : '';
+
+  return upsertDisponibiliteRowGas({
+    rencontreId: payload && payload.rencontreId,
+    dateRencontre: payload && payload.dateRencontre,
+    adherentId: (payload && payload.adherentId) || ('adh-' + ctx.match.rowIdx),
+    licence: foundLic,
+    nomPrenom: foundName,
+    classement: foundClassement,
+    statut: payload && payload.statut,
+    preferenceJeu: payload && payload.preferenceJeu,
+    creneauPrefere: payload && payload.creneauPrefere,
+    motif: payload && payload.motif,
+    commentaire: payload && payload.commentaire,
+    source: 'adherent'
+  });
+}
+
+function handleSaveCaptainDisponibilite(payload) {
+  return upsertDisponibiliteRowGas({
+    rencontreId: payload && payload.rencontreId,
+    dateRencontre: payload && payload.dateRencontre,
+    adherentId: payload && payload.adherentId,
+    licence: payload && payload.licence,
+    nomPrenom: payload && payload.nomPrenom,
+    classement: payload && payload.classement,
+    statut: payload && payload.statut,
+    preferenceJeu: payload && payload.preferenceJeu,
+    creneauPrefere: payload && payload.creneauPrefere,
+    motif: payload && payload.motif,
+    commentaire: payload && payload.commentaire,
+    source: 'capitaine'
+  });
+}
+
+function handleSaveAdherentIndisponibilite(payload) {
+  var ctx = verifyPortalSessionForPushGas(payload && payload.sessionToken, payload && payload.licence);
+  if (!ctx.ok) return { success: false, error: ctx.error };
+
+  var dateDebut = String((payload && payload.dateDebut) || '').trim().slice(0, 20);
+  var dateFin = String((payload && payload.dateFin) || '').trim().slice(0, 20);
+  var motifRaw = String((payload && payload.motif) || 'Blessure').trim().replace(/^[=+\\-@]+/, '').slice(0, 60);
+  var commentaireRaw = String((payload && payload.commentaire) || '').trim().replace(/[\\r\\n\\t]+/g, ' ').replace(/^[=+\\-@]+/, '').slice(0, 200);
+
+  if (!/^\\d{2}\\/\\d{2}\\/\\d{4}$/.test(dateDebut) || !/^\\d{2}\\/\\d{2}\\/\\d{4}$/.test(dateFin)) {
+    return { success: false, error: 'Les dates de début et de fin doivent être au format JJ/MM/AAAA.' };
+  }
+
+  var foundLic = ctx.match.rowLic;
+  var foundName = String(ctx.match.row[ctx.cols.nomPrenom] || '').trim();
+  var adherentId = String((payload && payload.adherentId) || ('adh-' + ctx.match.rowIdx)).trim();
+  var id = String((payload && payload.id) || ('indispo-' + Date.now() + '-' + Math.floor(Math.random() * 1000))).trim();
+  var nowIso = new Date().toISOString();
+
+  var sheet = ensureIndisponibilitesJoueursSheet();
+  var rows = sheet.getDataRange().getValues();
+  var matchRowIdx = -1;
+  for (var i = 1; i < rows.length; i++) {
+    if (String(rows[i][0] || '').trim() === id) {
+      var rowLic = normalizePortalLicence(rows[i][2] || '');
+      if (rowLic && !licencesMatchPortal(rowLic, foundLic)) {
+        return { success: false, error: 'Modification non autorisée pour cette licence.' };
+      }
+      matchRowIdx = i;
+      break;
+    }
+  }
+
+  var rowArr = [
+    safeCellValue(id),
+    safeCellValue(adherentId),
+    safeCellValue(foundLic),
+    sanitizeAvailabilityTextGas(foundName, 120),
+    safeCellValue(dateDebut),
+    safeCellValue(dateFin),
+    safeCellValue(motifRaw || 'Blessure'),
+    safeCellValue(commentaireRaw),
+    safeCellValue(nowIso)
+  ];
+
+  if (matchRowIdx >= 1) {
+    sheet.getRange(matchRowIdx + 1, 1, 1, rowArr.length).setValues([rowArr]);
+  } else {
+    sheet.appendRow(rowArr);
+  }
+
+  return {
+    success: true,
+    indisponibilite: {
+      id: id,
+      adherentId: adherentId,
+      licence: foundLic,
+      nomPrenom: foundName,
+      dateDebut: dateDebut,
+      dateFin: dateFin,
+      motif: motifRaw || 'Blessure',
+      commentaire: commentaireRaw || undefined,
+      updatedAt: nowIso
+    }
+  };
+}
+
+function handleDeleteAdherentIndisponibilite(payload) {
+  var ctx = verifyPortalSessionForPushGas(payload && payload.sessionToken, payload && payload.licence);
+  if (!ctx.ok) return { success: false, error: ctx.error };
+
+  var id = String((payload && payload.id) || '').trim();
+  if (!id) return { success: false, error: 'Identifiant manquant.' };
+
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sheet = ss.getSheetByName('Indisponibilites_Joueurs');
+  if (!sheet) return { success: true, id: id };
+
+  var foundLic = ctx.match.rowLic;
+  var rows = sheet.getDataRange().getValues();
+  for (var i = 1; i < rows.length; i++) {
+    if (String(rows[i][0] || '').trim() === id) {
+      var rowLic = normalizePortalLicence(rows[i][2] || '');
+      if (rowLic && !licencesMatchPortal(rowLic, foundLic)) {
+        return { success: false, error: 'Suppression non autorisée pour cette licence.' };
+      }
+      sheet.deleteRow(i + 1);
+      return { success: true, id: id };
+    }
+  }
+  return { success: true, id: id };
 }`;
 
   const handleCopy = (content: string) => {

@@ -1,5 +1,12 @@
-import { APPS_SCRIPT_WEB_APP_URL } from './googleSheets';
-import { AdherentSession } from '../types/tennis';
+import { APPS_SCRIPT_WEB_APP_URL, invalidateAppsScriptCache } from './googleSheets';
+import {
+  AdherentSession,
+  CreneauPrefere,
+  DisponibiliteStatut,
+  JoueurDisponibilite,
+  JoueurIndisponibilite,
+  PreferenceJeu,
+} from '../types/tennis';
 
 const ADHERENT_SESSION_STORAGE_KEY = 'tcm_adherent_session_v1';
 
@@ -365,4 +372,170 @@ export async function updateMinorParentRemote(
     success: true,
     representantLegal: cleanParent,
   };
+}
+
+export interface SaveAdherentDispoResult {
+  success: boolean;
+  disponibilite?: JoueurDisponibilite;
+  error?: string;
+  scriptUpdateNeeded?: boolean;
+}
+
+export async function saveAdherentDisponibiliteRemote(
+  params: {
+    sessionToken: string;
+    licence: string;
+    adherentId: string;
+    rencontreId: string;
+    dateRencontre: string;
+    statut: DisponibiliteStatut;
+    preferenceJeu?: PreferenceJeu;
+    creneauPrefere?: CreneauPrefere;
+    motif?: string;
+    commentaire?: string;
+  },
+  appsScriptUrl: string = APPS_SCRIPT_WEB_APP_URL
+): Promise<SaveAdherentDispoResult> {
+  if (!params.sessionToken) {
+    return { success: false, error: 'Session expirée. Veuillez vous reconnecter.' };
+  }
+  const cleanLic = normalizeLicenceKey(params.licence);
+  const cleanComment = String(params.commentaire || '')
+    .replace(/[\r\n\t]+/g, ' ')
+    .trim()
+    .replace(/^[=+\-@]+/, '')
+    .slice(0, 220);
+  const cleanMotif = String(params.motif || '')
+    .replace(/[\r\n\t]+/g, ' ')
+    .trim()
+    .replace(/^[=+\-@]+/, '')
+    .slice(0, 80);
+
+  const res = await postAppsScriptJson(
+    {
+      action: 'saveAdherentDisponibilite',
+      sessionToken: params.sessionToken,
+      licence: cleanLic,
+      adherentId: params.adherentId,
+      rencontreId: params.rencontreId,
+      dateRencontre: params.dateRencontre,
+      statut: params.statut,
+      preferenceJeu: params.preferenceJeu || 'simple_et_double',
+      creneauPrefere: params.creneauPrefere || 'journee',
+      motif: cleanMotif,
+      commentaire: cleanComment,
+    },
+    appsScriptUrl
+  );
+
+  if (!res.ok) {
+    return {
+      success: false,
+      error: res.error || "Impossible d'enregistrer votre disponibilité.",
+      scriptUpdateNeeded: res.scriptUpdateNeeded,
+    };
+  }
+
+  invalidateAppsScriptCache();
+  return {
+    success: true,
+    disponibilite: res.data?.disponibilite,
+  };
+}
+
+export interface SaveAdherentIndispoResult {
+  success: boolean;
+  indisponibilite?: JoueurIndisponibilite;
+  error?: string;
+  scriptUpdateNeeded?: boolean;
+}
+
+export async function saveAdherentIndisponibiliteRemote(
+  params: {
+    sessionToken: string;
+    licence: string;
+    adherentId: string;
+    id?: string;
+    dateDebut: string;
+    dateFin: string;
+    motif: string;
+    commentaire?: string;
+  },
+  appsScriptUrl: string = APPS_SCRIPT_WEB_APP_URL
+): Promise<SaveAdherentIndispoResult> {
+  if (!params.sessionToken) {
+    return { success: false, error: 'Session expirée. Veuillez vous reconnecter.' };
+  }
+  const cleanLic = normalizeLicenceKey(params.licence);
+  const cleanMotif = String(params.motif || 'Blessure')
+    .trim()
+    .replace(/^[=+\-@]+/, '')
+    .slice(0, 60);
+  const cleanComment = String(params.commentaire || '')
+    .replace(/[\r\n\t]+/g, ' ')
+    .trim()
+    .replace(/^[=+\-@]+/, '')
+    .slice(0, 200);
+
+  const res = await postAppsScriptJson(
+    {
+      action: 'saveAdherentIndisponibilite',
+      sessionToken: params.sessionToken,
+      licence: cleanLic,
+      adherentId: params.adherentId,
+      id: params.id,
+      dateDebut: params.dateDebut,
+      dateFin: params.dateFin,
+      motif: cleanMotif,
+      commentaire: cleanComment,
+    },
+    appsScriptUrl
+  );
+
+  if (!res.ok) {
+    return {
+      success: false,
+      error: res.error || "Impossible d'enregistrer cette période d'indisponibilité.",
+      scriptUpdateNeeded: res.scriptUpdateNeeded,
+    };
+  }
+
+  invalidateAppsScriptCache();
+  return {
+    success: true,
+    indisponibilite: res.data?.indisponibilite,
+  };
+}
+
+export async function deleteAdherentIndisponibiliteRemote(
+  params: {
+    sessionToken: string;
+    licence: string;
+    id: string;
+  },
+  appsScriptUrl: string = APPS_SCRIPT_WEB_APP_URL
+): Promise<{ success: boolean; error?: string; scriptUpdateNeeded?: boolean }> {
+  if (!params.sessionToken) {
+    return { success: false, error: 'Session expirée. Veuillez vous reconnecter.' };
+  }
+  const res = await postAppsScriptJson(
+    {
+      action: 'deleteAdherentIndisponibilite',
+      sessionToken: params.sessionToken,
+      licence: normalizeLicenceKey(params.licence),
+      id: params.id,
+    },
+    appsScriptUrl
+  );
+
+  if (!res.ok) {
+    return {
+      success: false,
+      error: res.error || "Impossible de supprimer cette période d'indisponibilité.",
+      scriptUpdateNeeded: res.scriptUpdateNeeded,
+    };
+  }
+
+  invalidateAppsScriptCache();
+  return { success: true };
 }

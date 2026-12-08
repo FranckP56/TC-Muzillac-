@@ -60,9 +60,13 @@ import {
   loadLocalCourseGroupsFallback,
   saveLocalCourseGroupsFallback,
   fetchDatesCalendrierFallback,
-  fetchCapitainesFallback
+  fetchCapitainesFallback,
+  saveCaptainDisponibiliteToAppsScript
 } from './services/googleSheets';
-import { Adherent, AdherentSession, Rencontre, ClubInfo, ClubTarif, MatchComposition, UserRole, JoueurDisponibilite, ActiveTab, PartenaireLogo, ClubEvent, CourseGroupSchedule, DatesCalendrierMap, CapitaineEntry } from './types/tennis';
+import { Adherent, AdherentSession, Rencontre, ClubInfo, ClubTarif, MatchComposition, UserRole, JoueurDisponibilite, JoueurIndisponibilite, ActiveTab, PartenaireLogo, ClubEvent, CourseGroupSchedule, DatesCalendrierMap, CapitaineEntry } from './types/tennis';
+import { getEffectiveMatchDate } from './utils/competitionFormats';
+import { normalizeDateString } from './utils/dateUtils';
+import { DateDisponibilitesMap } from './utils/matchAvailability';
 import {
   clearStoredAdherentSession,
   loadStoredAdherentSession,
@@ -259,6 +263,12 @@ export default function App() {
   );
   const [capitaines, setCapitaines] = useState<CapitaineEntry[]>(
     () => initialCached?.capitaines || []
+  );
+  const [adherentIndisponibilites, setAdherentIndisponibilites] = useState<JoueurIndisponibilite[]>(
+    () => initialCached?.indisponibilitesJoueurs || []
+  );
+  const [dateDisponibilites, setDateDisponibilites] = useState<DateDisponibilitesMap>(
+    () => initialCached?.disponibilitesParDate || {}
   );
   const [clubInfo, setClubInfo] = useState<ClubInfo>(() => {
     const base = { ...INITIAL_CLUB_INFO };
@@ -523,6 +533,14 @@ export default function App() {
             .catch(() => {});
         }
 
+        // 2f. Mise à jour des périodes d'indisponibilités joueurs & disponibilités par date
+        if (Array.isArray(data.indisponibilitesJoueurs)) {
+          setAdherentIndisponibilites(data.indisponibilitesJoueurs);
+        }
+        if (data.disponibilitesParDate) {
+          setDateDisponibilites(data.disponibilitesParDate);
+        }
+
         // 3. Mise à jour des Infos Club réelles (Bureau, Enseignants, Installations, Tarifs, Club_Info)
         if (data.bureau || data.installations || data.tarifs || data.clubInfo) {
           setClubInfo(prev => {
@@ -717,6 +735,13 @@ export default function App() {
           .catch(() => {});
       }
 
+      if (Array.isArray(data.indisponibilitesJoueurs)) {
+        setAdherentIndisponibilites(data.indisponibilitesJoueurs);
+      }
+      if (data.disponibilitesParDate) {
+        setDateDisponibilites(data.disponibilitesParDate);
+      }
+
       if (data.clubInfo || data.bureau || data.installations || data.tarifs) {
         setClubInfo(prev => {
           const updated = { ...prev };
@@ -865,7 +890,7 @@ export default function App() {
     }
   };
 
-  // Enregistrement des disponibilités
+  // Enregistrement des disponibilités (liste complète depuis Sondage)
   const handleUpdateDisponibilites = (rencontreId: string, dispos: JoueurDisponibilite[]) => {
     setRencontres(prev => prev.map(r => {
       if (r.id === rencontreId) {
@@ -879,7 +904,94 @@ export default function App() {
     if (selectedRencontreForComposition && selectedRencontreForComposition.id === rencontreId) {
       setSelectedRencontreForComposition(prev => prev ? { ...prev, disponibilites: dispos } : null);
     }
+    setModalRencontresList(prev =>
+      prev ? prev.map(r => (r.id === rencontreId ? { ...r, disponibilites: dispos } : r)) : null
+    );
   };
+
+  // Mise à jour unitaire d'une disponibilité joueur (depuis Mon Espace Adhérent ou bascule directe Capitaine)
+  const handleUpsertSingleDisponibilite = useCallback((
+    rencontreId: string,
+    dispo: JoueurDisponibilite,
+    persistCaptainRemote: boolean = false
+  ) => {
+    const mergeDispoIntoList = (list: JoueurDisponibilite[] | undefined): JoueurDisponibilite[] => {
+      const normItemLic = (dispo.licence || '').replace(/[\s\-\.]+/g, '').toUpperCase();
+      const filtered = (list || []).filter((d) => {
+        if (d.adherentId && dispo.adherentId && d.adherentId === dispo.adherentId) return false;
+        const normDLic = (d.licence || '').replace(/[\s\-\.]+/g, '').toUpperCase();
+        if (normDLic && normItemLic && normDLic === normItemLic) return false;
+        return true;
+      });
+      return [...filtered, dispo];
+    };
+
+    setRencontres(prev => prev.map(r => (
+      r.id === rencontreId ? { ...r, disponibilites: mergeDispoIntoList(r.disponibilites) } : r
+    )));
+    setSelectedRencontreForSondage(prev =>
+      prev && prev.id === rencontreId ? { ...prev, disponibilites: mergeDispoIntoList(prev.disponibilites) } : prev
+    );
+    setSelectedRencontreForComposition(prev =>
+      prev && prev.id === rencontreId ? { ...prev, disponibilites: mergeDispoIntoList(prev.disponibilites) } : prev
+    );
+    setModalRencontresList(prev =>
+      prev ? prev.map(r => (r.id === rencontreId ? { ...r, disponibilites: mergeDispoIntoList(r.disponibilites) } : r)) : null
+    );
+
+    if (persistCaptainRemote) {
+      const targetMatch =
+        rencontres.find((r) => r.id === rencontreId) ||
+        selectedRencontreForComposition ||
+        selectedRencontreForSondage;
+      saveCaptainDisponibiliteToAppsScript(
+        {
+          rencontreId,
+          dateRencontre: targetMatch ? getEffectiveMatchDate(targetMatch) || targetMatch.dateRencontre : '',
+          adherentId: dispo.adherentId,
+          licence: dispo.licence,
+          nomPrenom: dispo.nomPrenom,
+          classement: dispo.classement,
+          statut: dispo.statut,
+          preferenceJeu: dispo.preferenceJeu,
+          creneauPrefere: dispo.creneauPrefere,
+          motif: dispo.motif,
+          commentaire: dispo.commentaire,
+        },
+        gasUrl || TCM_APPS_SCRIPT_URL
+      ).catch((err) => {
+        console.warn('Erreur sauvegarde disponibilité capitaine vers Apps Script:', err);
+      });
+    }
+  }, [gasUrl, rencontres, selectedRencontreForComposition, selectedRencontreForSondage]);
+
+  const handleIndisponibiliteSaved = useCallback((indispo: JoueurIndisponibilite) => {
+    setAdherentIndisponibilites(prev => {
+      const filtered = prev.filter(p => p.id !== indispo.id);
+      return [indispo, ...filtered];
+    });
+  }, []);
+
+  const handleIndisponibiliteDeleted = useCallback((id: string) => {
+    setAdherentIndisponibilites(prev => prev.filter(p => p.id !== id));
+  }, []);
+
+  const handleDateDisponibiliteSaved = useCallback((dateFr: string, dispo: JoueurDisponibilite) => {
+    const key = normalizeDateString(dateFr);
+    if (!key) return;
+    setDateDisponibilites(prev => {
+      const list = prev[key] || [];
+      const filtered = list.filter(
+        d =>
+          d.adherentId !== dispo.adherentId &&
+          (!dispo.licence || d.licence !== dispo.licence)
+      );
+      return {
+        ...prev,
+        [key]: [...filtered, dispo],
+      };
+    });
+  }, []);
 
   // Licenciés officiels de la saison active
   const licenciesActive = useMemo(() => {
@@ -1131,6 +1243,8 @@ export default function App() {
             saison={saison}
             onRefreshData={() => handleLoadFromRealFile(false)}
             isAutoSyncing={isLoadingFile}
+            indisponibilites={adherentIndisponibilites}
+            dateDisponibilites={dateDisponibilites}
           />
         )}
 
@@ -1266,6 +1380,11 @@ export default function App() {
             onUpdateMinorParentLocal={handleUpdateMinorParentLocal}
             onRefreshData={() => handleLoadFromRealFile(false)}
             isLoadingData={isLoadingFile}
+            indisponibilites={adherentIndisponibilites}
+            dateDisponibilites={dateDisponibilites}
+            onDateDisponibiliteSaved={handleDateDisponibiliteSaved}
+            onIndisponibiliteSaved={handleIndisponibiliteSaved}
+            onIndisponibiliteDeleted={handleIndisponibiliteDeleted}
           />
         )}
 
@@ -1345,6 +1464,9 @@ export default function App() {
           onSendPersonalizedPush={push.sendStaffPush}
           onAuthenticatePushSecret={push.authenticateStaffWithSecret}
           onOpenPushModal={() => openPushModalWithPreset({ openTab: 'envoyer' })}
+          indisponibilites={adherentIndisponibilites}
+          dateDisponibilites={dateDisponibilites}
+          onUpdateSingleDisponibilite={(renId, d) => handleUpsertSingleDisponibilite(renId, d, true)}
         />
       )}
 
@@ -1353,9 +1475,12 @@ export default function App() {
         rencontre={selectedRencontreForSondage}
         adherents={adherents}
         clubInfo={clubInfo}
+        indisponibilites={adherentIndisponibilites}
+        dateDisponibilites={dateDisponibilites}
         isOpen={!!selectedRencontreForSondage}
         onClose={() => setSelectedRencontreForSondage(null)}
         onUpdateDisponibilites={handleUpdateDisponibilites}
+        onUpdateSingleDisponibilite={(renId, d) => handleUpsertSingleDisponibilite(renId, d, true)}
         onOpenComposition={(r) => {
           setSelectedRencontreForSondage(null);
           setSelectedRencontreForComposition(r);

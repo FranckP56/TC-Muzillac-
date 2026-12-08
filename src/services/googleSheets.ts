@@ -1,10 +1,11 @@
-import { Adherent, Rencontre, MatchComposition, FrozenPlayerSlot, Enseignant, ClubInfo, ClubTarif, TrocAnnonce, GoSportOffre, BureauMemberEntry, PartenaireLogo, ClubEvent, CourseGroupSchedule, DatesCalendrierMap, JourSemaineCours, CapitaineEntry } from '../types/tennis';
+import { Adherent, Rencontre, MatchComposition, FrozenPlayerSlot, Enseignant, ClubInfo, ClubTarif, TrocAnnonce, GoSportOffre, BureauMemberEntry, PartenaireLogo, ClubEvent, CourseGroupSchedule, DatesCalendrierMap, JourSemaineCours, CapitaineEntry, JoueurDisponibilite, JoueurIndisponibilite, DisponibiliteStatut, PreferenceJeu, CreneauPrefere } from '../types/tennis';
 import { parseAdherentRow, parseRencontreRow } from './sheetParsers';
 import { cleanRanking, isValidTennisRanking } from '../utils/ranking';
 import { normalizeDateString, parseDateToJs } from '../utils/dateUtils';
 import { formatFrenchPhoneNumber } from '../utils/phoneUtils';
 import { getCompetitionFormat, getRuleBasedMatchDate, sanitizeCompositionForFormat } from '../utils/competitionFormats';
 import { detectDayFromGroupeName, getJourOrder, normalizeJourSemaine, parseEnseignantsCell } from '../utils/courseSchedule';
+import { DateDisponibilitesMap, extractDateFromDispoKey } from '../utils/matchAvailability';
 
 // URL Google Apps Script Web App (action=getAll / doPost)
 export const APPS_SCRIPT_WEB_APP_URL = "https://script.google.com/macros/s/AKfycbx5gTcxhLQ1i2ZksvPGzzmJC4YXVvZp5-Rm7C74WZserM5mooPsMB450m128QdHMAV_TQ/exec";
@@ -26,6 +27,8 @@ export const EVENTS_SHEET_TITLE = 'Evenements_Club';
 export const COURS_GROUPES_SHEET_TITLE = 'Cours_Groupes';
 export const DATES_CALENDRIER_SHEET_TITLE = 'DatesCalendrier';
 export const CAPITAINES_SHEET_TITLE = 'Capitaines';
+export const DISPOS_RENCONTRES_SHEET_TITLE = 'Disponibilites_Rencontres';
+export const INDISPOS_JOUEURS_SHEET_TITLE = 'Indisponibilites_Joueurs';
 
 export const TCM_CACHE_KEY = 'tcm_google_sheets_dataset_v3';
 export const TCM_LAST_SYNC_KEY = 'tcm_last_sync_timestamp';
@@ -169,6 +172,8 @@ export interface AppsScriptDataResult {
   coursGroupes?: CourseGroupSchedule[];
   datesCalendrier?: DatesCalendrierMap;
   capitaines?: CapitaineEntry[];
+  indisponibilitesJoueurs?: JoueurIndisponibilite[];
+  disponibilitesParDate?: DateDisponibilitesMap;
   raw?: any;
 }
 
@@ -190,6 +195,8 @@ export interface CachedDataset {
   coursGroupes?: CourseGroupSchedule[];
   datesCalendrier?: DatesCalendrierMap;
   capitaines?: CapitaineEntry[];
+  indisponibilitesJoueurs?: JoueurIndisponibilite[];
+  disponibilitesParDate?: DateDisponibilitesMap;
 }
 
 export function saveDatasetToCache(data: AppsScriptDataResult): void {
@@ -206,6 +213,8 @@ export function saveDatasetToCache(data: AppsScriptDataResult): void {
       coursGroupes: data.coursGroupes,
       datesCalendrier: data.datesCalendrier,
       capitaines: data.capitaines,
+      indisponibilitesJoueurs: data.indisponibilitesJoueurs,
+      disponibilitesParDate: data.disponibilitesParDate,
     };
     localStorage.setItem(TCM_CACHE_KEY, JSON.stringify(dataset));
     localStorage.setItem(TCM_LAST_SYNC_KEY, String(dataset.timestamp));
@@ -1072,7 +1081,15 @@ export async function fetchAllDataFromAppsScript(
     }
   }
 
-  // 3. Parser Rencontres et attacher les compositions
+  // 3. Parser Disponibilités par rencontre & par date
+  const rawDispos = rawJson?.disponibilites || [];
+  const { byMatch: disposMap, byDate: disponibilitesParDate } = parseDisponibilitesData(rawDispos);
+
+  // 3b. Parser Périodes d'indisponibilité des joueurs
+  const rawIndispos = rawJson?.indisponibilitesJoueurs || rawJson?.indisponibilites || [];
+  const indisponibilitesJoueurs = parseIndisponibilitesRows(rawIndispos);
+
+  // 3c. Parser Rencontres et attacher les compositions et disponibilités
   const attachComposition = (parsed: Rencontre) => {
     const compMap = compositionsMap as Map<string, CompMapEntry>;
     let compEntry: CompMapEntry | undefined =
@@ -1115,6 +1132,13 @@ export async function fetchAllDataFromAppsScript(
     if (compEntry) {
       const fmt = getCompetitionFormat(parsed, { formatReduit: compEntry.composition.formatReduit });
       parsed.composition = sanitizeCompositionForFormat(compEntry.composition, fmt);
+    }
+
+    const matchDispos =
+      disposMap.get(parsed.id) ||
+      disposMap.get(normalizeSheetMatchKey(parsed.id));
+    if (matchDispos && matchDispos.length > 0) {
+      parsed.disponibilites = matchDispos;
     }
   };
 
@@ -1194,6 +1218,8 @@ export async function fetchAllDataFromAppsScript(
     coursGroupes,
     datesCalendrier,
     capitaines: capitaines.length > 0 ? capitaines : undefined,
+    indisponibilitesJoueurs,
+    disponibilitesParDate,
     raw: rawJson,
   };
 }
@@ -3928,4 +3954,249 @@ export async function fetchCapitainesFallback(
   }
 
   return [];
+}
+
+/**
+ * =========================================================================
+ * MODULE DISPONIBILITÉS RENCONTRES & PÉRIODES D'INDISPONIBILITÉ
+ * =========================================================================
+ */
+
+function normalizeDisponibiliteStatut(raw: any): DisponibiliteStatut {
+  const s = String(raw || '').trim().toLowerCase();
+  if (s === 'disponible' || s === 'indisponible' || s === 'incertain') return s;
+  return 'incertain';
+}
+
+function normalizePreferenceJeu(raw: any): PreferenceJeu {
+  const s = String(raw || '').trim().toLowerCase();
+  if (s === 'simple_seul' || s === 'double_seul' || s === 'simple_et_double') return s;
+  return 'simple_et_double';
+}
+
+function normalizeCreneauPrefere(raw: any): CreneauPrefere {
+  const s = String(raw || '').trim().toLowerCase();
+  if (s === 'matin_9h' || s === 'apres_midi_14h' || s === 'journee') return s;
+  return 'journee';
+}
+
+export function parseDisponibilitesData(raw: any): {
+  byMatch: Map<string, JoueurDisponibilite[]>;
+  byDate: DateDisponibilitesMap;
+} {
+  const byMatch = new Map<string, JoueurDisponibilite[]>();
+  const byDate: DateDisponibilitesMap = {};
+  if (!Array.isArray(raw) || raw.length === 0) return { byMatch, byDate };
+
+  const startIdx = Array.isArray(raw[0]) ? 1 : 0;
+  for (let i = startIdx; i < raw.length; i++) {
+    const r = raw[i];
+    if (!r) continue;
+    let rencontreId = '';
+    let adherentId = '';
+    let licence = '';
+    let nomPrenom = '';
+    let classement = '';
+    let statut: DisponibiliteStatut = 'incertain';
+    let preferenceJeu: PreferenceJeu = 'simple_et_double';
+    let creneauPrefere: CreneauPrefere = 'journee';
+    let motif = '';
+    let commentaire = '';
+    let source: 'adherent' | 'capitaine' = 'adherent';
+    let dateReponse = '';
+    let updatedAt = '';
+
+    if (Array.isArray(r)) {
+      rencontreId = String(r[1] || '').trim();
+      adherentId = String(r[3] || '').trim();
+      licence = String(r[4] || '').trim();
+      nomPrenom = String(r[5] || '').trim();
+      classement = String(r[6] || '').trim();
+      statut = normalizeDisponibiliteStatut(r[7]);
+      preferenceJeu = normalizePreferenceJeu(r[8]);
+      creneauPrefere = normalizeCreneauPrefere(r[9]);
+      motif = String(r[10] || '').trim();
+      commentaire = String(r[11] || '').trim();
+      source = String(r[12] || '').trim().toLowerCase() === 'capitaine' ? 'capitaine' : 'adherent';
+      dateReponse = String(r[13] || '').trim();
+      updatedAt = String(r[14] || '').trim();
+    } else if (typeof r === 'object') {
+      rencontreId = String(r.rencontreId || '').trim();
+      adherentId = String(r.adherentId || '').trim();
+      licence = String(r.licence || '').trim();
+      nomPrenom = String(r.nomPrenom || '').trim();
+      classement = String(r.classement || '').trim();
+      statut = normalizeDisponibiliteStatut(r.statut);
+      preferenceJeu = normalizePreferenceJeu(r.preferenceJeu);
+      creneauPrefere = normalizeCreneauPrefere(r.creneauPrefere);
+      motif = String(r.motif || '').trim();
+      commentaire = String(r.commentaire || '').trim();
+      source = String(r.source || '').trim().toLowerCase() === 'capitaine' ? 'capitaine' : 'adherent';
+      dateReponse = String(r.dateReponse || '').trim();
+      updatedAt = String(r.updatedAt || '').trim();
+    }
+
+    if (!rencontreId || (!adherentId && !licence && !nomPrenom)) continue;
+
+    const entry: JoueurDisponibilite = {
+      adherentId: adherentId || licence || nomPrenom,
+      licence: licence || undefined,
+      nomPrenom,
+      classement: classement || undefined,
+      statut,
+      preferenceJeu,
+      creneauPrefere,
+      motif: motif || undefined,
+      commentaire: commentaire || undefined,
+      source,
+      dateReponse: dateReponse || undefined,
+      updatedAt: updatedAt || undefined,
+    };
+
+    const extractedDate = extractDateFromDispoKey(rencontreId);
+    if (extractedDate) {
+      const list = byDate[extractedDate] || [];
+      const idx = list.findIndex(
+        (d) =>
+          (entry.adherentId && d.adherentId === entry.adherentId) ||
+          (entry.licence && d.licence && d.licence === entry.licence)
+      );
+      if (idx >= 0) {
+        list[idx] = entry;
+      } else {
+        list.push(entry);
+      }
+      byDate[extractedDate] = list;
+      continue;
+    }
+
+    const keys = Array.from(new Set([rencontreId, normalizeSheetMatchKey(rencontreId)]));
+    keys.forEach((k) => {
+      if (!k) return;
+      const existing = byMatch.get(k) || [];
+      existing.push(entry);
+      byMatch.set(k, existing);
+    });
+  }
+
+  return { byMatch, byDate };
+}
+
+export function parseDisponibilitesRows(raw: any): Map<string, JoueurDisponibilite[]> {
+  return parseDisponibilitesData(raw).byMatch;
+}
+
+export function parseIndisponibilitesRows(raw: any): JoueurIndisponibilite[] {
+  if (!Array.isArray(raw) || raw.length === 0) return [];
+  const list: JoueurIndisponibilite[] = [];
+  const startIdx = Array.isArray(raw[0]) ? 1 : 0;
+
+  for (let i = startIdx; i < raw.length; i++) {
+    const r = raw[i];
+    if (!r) continue;
+    let id = '';
+    let adherentId = '';
+    let licence = '';
+    let nomPrenom = '';
+    let dateDebut = '';
+    let dateFin = '';
+    let motif = '';
+    let commentaire = '';
+    let updatedAt = '';
+
+    if (Array.isArray(r)) {
+      id = String(r[0] || '').trim();
+      adherentId = String(r[1] || '').trim();
+      licence = String(r[2] || '').trim();
+      nomPrenom = String(r[3] || '').trim();
+      dateDebut = normalizeCalendarDateCell(r[4]);
+      dateFin = normalizeCalendarDateCell(r[5]);
+      motif = String(r[6] || '').trim();
+      commentaire = String(r[7] || '').trim();
+      updatedAt = String(r[8] || '').trim();
+    } else if (typeof r === 'object') {
+      id = String(r.id || '').trim();
+      adherentId = String(r.adherentId || '').trim();
+      licence = String(r.licence || '').trim();
+      nomPrenom = String(r.nomPrenom || '').trim();
+      dateDebut = normalizeCalendarDateCell(r.dateDebut);
+      dateFin = normalizeCalendarDateCell(r.dateFin);
+      motif = String(r.motif || '').trim();
+      commentaire = String(r.commentaire || '').trim();
+      updatedAt = String(r.updatedAt || '').trim();
+    }
+
+    if (!id || (!licence && !adherentId && !nomPrenom) || !dateDebut || !dateFin) continue;
+
+    list.push({
+      id,
+      adherentId: adherentId || licence || nomPrenom,
+      licence,
+      nomPrenom,
+      dateDebut,
+      dateFin,
+      motif: motif || 'Absence',
+      commentaire: commentaire || undefined,
+      updatedAt: updatedAt || undefined,
+    });
+  }
+
+  return list;
+}
+
+export async function saveCaptainDisponibiliteToAppsScript(
+  params: {
+    rencontreId: string;
+    dateRencontre: string;
+    adherentId: string;
+    licence?: string;
+    nomPrenom: string;
+    classement?: string;
+    statut: DisponibiliteStatut;
+    preferenceJeu?: PreferenceJeu;
+    creneauPrefere?: CreneauPrefere;
+    motif?: string;
+    commentaire?: string;
+  },
+  appsScriptUrl: string = APPS_SCRIPT_WEB_APP_URL
+): Promise<{ success: boolean; error?: string }> {
+  try {
+    invalidateAppsScriptCache();
+    cachedRawData = null;
+    lastFetchTime = 0;
+
+    const payload = {
+      action: 'saveCaptainDisponibilite',
+      ...params,
+    };
+    const targetUrl = appsScriptUrl || APPS_SCRIPT_WEB_APP_URL;
+
+    try {
+      const proxyUrl = `/api/gas-proxy?url=${encodeURIComponent(targetUrl)}`;
+      const pRes = await fetch(proxyUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify(payload),
+      });
+      if (pRes.ok) {
+        const json = await pRes.json().catch(() => null);
+        if (json && json.success === false) {
+          return { success: false, error: json.error || 'Erreur Apps Script.' };
+        }
+        return { success: true };
+      }
+    } catch {
+      // Fallback direct
+    }
+
+    await fetch(targetUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify(payload),
+      mode: 'no-cors',
+    });
+    return { success: true };
+  } catch (err: any) {
+    return { success: false, error: err?.message || 'Erreur réseau.' };
+  }
 }

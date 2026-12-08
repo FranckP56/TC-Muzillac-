@@ -14,13 +14,17 @@ export default async function handler(req: any, res: any) {
   try {
     const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : req.body || {};
 
-    if (body.mode === 'match_unavailable') {
+    if (body.mode === 'match_unavailable' || body.mode === 'match_period_unavailable') {
       const result = await dispatchMatchUnavailabilityAlert({
         adherentSessionToken: body.adherentSessionToken,
         adherentLicence: body.adherentLicence,
+        mode: body.mode,
         rencontreId: body.rencontreId,
         equipeLabel: body.equipeLabel,
         dateRencontre: body.dateRencontre,
+        dateDebut: body.dateDebut,
+        dateFin: body.dateFin,
+        impactedMatches: body.impactedMatches,
         motif: body.motif,
       });
       res.status(200).json(result);

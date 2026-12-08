@@ -9,13 +9,29 @@ export type CreneauPrefere = 'journee' | 'matin_9h' | 'apres_midi_14h';
 
 export interface JoueurDisponibilite {
   adherentId: string;
+  licence?: string;
   nomPrenom: string;
   classement?: string;
   statut: DisponibiliteStatut;
   preferenceJeu: PreferenceJeu;
   creneauPrefere: CreneauPrefere;
   commentaire?: string;
+  motif?: string;
+  source?: 'adherent' | 'capitaine';
   dateReponse?: string;
+  updatedAt?: string;
+}
+
+export interface JoueurIndisponibilite {
+  id: string;
+  adherentId: string;
+  licence: string;
+  nomPrenom: string;
+  dateDebut: string; // JJ/MM/AAAA
+  dateFin: string; // JJ/MM/AAAA
+  motif: string; // Blessure, Vacances, Professionnel, Autre
+  commentaire?: string;
+  updatedAt?: string;
 }
 
 export interface Adherent {

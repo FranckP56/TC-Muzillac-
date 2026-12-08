@@ -46,11 +46,13 @@ import {
   DatesCalendrierMap,
   Enseignant,
   JourSemaineCours,
+  JoueurIndisponibilite,
 } from '../types/tennis';
 import { checkFFT2027Eligibility } from '../utils/fftEligibility';
 import { getNextFftMonthlyRankingRelease, getWeeklyScheduleInfo } from '../utils/fftCalendar';
 import { getCompetitionFormat, getEffectiveMatchDate, validateMatchDateAndSchedule } from '../utils/competitionFormats';
 import { getEffectiveMatchVenueInfo, computeMatchRotationSchedule } from '../utils/matchScheduling';
+import { computeMatchAvailabilityGauge, DateDisponibilitesMap } from '../utils/matchAvailability';
 import { normalizeDateString, parseDateToJs, isBadenCupMatch } from '../utils/dateUtils';
 import {
   JOURS_SEMAINE,
@@ -71,6 +73,8 @@ import { CourseGroupFormModal } from './CourseGroupModals';
 interface RencontresTabProps {
   rencontres: Rencontre[];
   adherents: Adherent[];
+  indisponibilites?: JoueurIndisponibilite[];
+  dateDisponibilites?: DateDisponibilitesMap;
   events?: ClubEvent[];
   courses?: CourseGroupSchedule[];
   datesCalendrier?: DatesCalendrierMap;
@@ -198,6 +202,8 @@ export const formatMuzillacClubName = (clubName: string, numeroEquipe?: string):
 export const RencontresTab: React.FC<RencontresTabProps> = ({
   rencontres,
   adherents,
+  indisponibilites = [],
+  dateDisponibilites = {},
   events = [],
   courses = [],
   datesCalendrier,
@@ -2175,6 +2181,72 @@ export const RencontresTab: React.FC<RencontresTabProps> = ({
                       </span>
                     </div>
                   )}
+
+                  {/* Mini-jauge simplifiée de disponibilité joueurs (rencontres à venir hors Exempt) */}
+                  {!isComiteBye && isUpcoming && (() => {
+                    const gauge = computeMatchAvailabilityGauge(
+                      r,
+                      adherents,
+                      indisponibilites,
+                      undefined,
+                      dateDisponibilites,
+                      rencontres,
+                      saison
+                    );
+                    const barColor =
+                      gauge.status === 'complete'
+                        ? 'bg-emerald-500'
+                        : gauge.status === 'close'
+                          ? 'bg-amber-500'
+                          : 'bg-rose-500';
+                    const textColor =
+                      gauge.status === 'complete'
+                        ? 'text-emerald-300'
+                        : gauge.status === 'close'
+                          ? 'text-amber-300'
+                          : 'text-rose-300';
+                    const badgeStyle =
+                      gauge.status === 'complete'
+                        ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
+                        : gauge.status === 'close'
+                          ? 'bg-amber-500/15 text-amber-300 border-amber-500/35'
+                          : 'bg-rose-500/15 text-rose-300 border-rose-500/35';
+
+                    return (
+                      <div
+                        className="pt-2 border-t border-white/10 space-y-1.5"
+                        title={`Effectif effectif : ${gauge.count} sur ${gauge.requiredSingles} simples min (${gauge.explicitAvailableCount} dispo déclaré(s), ${gauge.assignedValidCount} déjà placé(s) sur la feuille, ${gauge.uncertainCount} incertain(s), ${gauge.unavailableCount} indispo(s))`}
+                      >
+                        <div className="flex items-center justify-between gap-2 text-[10px]">
+                          <span className="text-zinc-300 font-bold inline-flex items-center gap-1.5 tabular-nums">
+                            <Users className="w-3 h-3 text-zinc-400 shrink-0" />
+                            <span>Effectif :</span>
+                            <span className={`font-black ${textColor}`}>
+                              {gauge.count}/{gauge.requiredSingles}
+                            </span>
+                            <span className="text-zinc-400 font-medium">min simples</span>
+                          </span>
+                          <span className={`px-2 py-0.5 rounded-md font-black border tabular-nums ${badgeStyle}`}>
+                            {gauge.label}
+                          </span>
+                        </div>
+                        <div className="h-1.5 w-full rounded-full bg-black/45 overflow-hidden">
+                          <div
+                            className={`h-full rounded-full transition-all duration-300 ${barColor}`}
+                            style={{ width: `${gauge.percent}%` }}
+                          />
+                        </div>
+                        {gauge.unavailableAssignedPlayers.length > 0 && (
+                          <p className="text-[10px] font-bold text-rose-300 flex items-center gap-1">
+                            <AlertTriangle className="w-3 h-3 text-rose-400 shrink-0" />
+                            <span className="truncate">
+                              {gauge.unavailableAssignedPlayers.length} joueur{gauge.unavailableAssignedPlayers.length > 1 ? 's' : ''} placé{gauge.unavailableAssignedPlayers.length > 1 ? 's' : ''} indisponible{gauge.unavailableAssignedPlayers.length > 1 ? 's' : ''}
+                            </span>
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })()}
                 </div>
 
               </div>
@@ -2486,6 +2558,60 @@ export const RencontresTab: React.FC<RencontresTabProps> = ({
                                   <span className="truncate text-zinc-300">{venueInfo.title}</span>
                                 </div>
                               )}
+
+                              {!isComiteBye && isMatchUpcoming(r) && (() => {
+                                const gauge = computeMatchAvailabilityGauge(
+                                  r,
+                                  adherents,
+                                  indisponibilites,
+                                  undefined,
+                                  dateDisponibilites,
+                                  rencontres,
+                                  saison
+                                );
+                                const barColor =
+                                  gauge.status === 'complete'
+                                    ? 'bg-emerald-500'
+                                    : gauge.status === 'close'
+                                      ? 'bg-amber-500'
+                                      : 'bg-rose-500';
+                                const textColor =
+                                  gauge.status === 'complete'
+                                    ? 'text-emerald-300'
+                                    : gauge.status === 'close'
+                                      ? 'text-amber-300'
+                                      : 'text-rose-300';
+                                return (
+                                  <div className="pt-1.5 border-t border-zinc-800/80 space-y-1">
+                                    <div className="flex items-center justify-between gap-2 text-[10px] tabular-nums">
+                                      <span className="text-zinc-400 font-bold flex items-center gap-1">
+                                        <Users className="w-3 h-3 text-zinc-500 shrink-0" />
+                                        <span>Effectif :</span>
+                                        <span className={`font-black ${textColor}`}>
+                                          {gauge.count}/{gauge.requiredSingles}
+                                        </span>
+                                      </span>
+                                      <span className={`font-black ${textColor}`}>
+                                        {gauge.label}
+                                      </span>
+                                    </div>
+                                    <div className="h-1 w-full rounded-full bg-zinc-800 overflow-hidden">
+                                      <div
+                                        className={`h-full rounded-full ${barColor}`}
+                                        style={{ width: `${gauge.percent}%` }}
+                                      />
+                                    </div>
+                                    {gauge.unavailableAssignedPlayers.length > 0 && (
+                                      <p className="text-[10px] font-bold text-rose-300 flex items-center gap-1">
+                                        <AlertTriangle className="w-3 h-3 text-rose-400 shrink-0" />
+                                        <span>
+                                          {gauge.unavailableAssignedPlayers.length} placé{gauge.unavailableAssignedPlayers.length > 1 ? 's' : ''} indispo
+                                        </span>
+                                      </p>
+                                    )}
+                                  </div>
+                                );
+                              })()}
                             </div>
                           );
                         })}
