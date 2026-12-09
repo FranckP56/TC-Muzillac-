@@ -2215,7 +2215,7 @@ export const RencontresTab: React.FC<RencontresTabProps> = ({
                     return (
                       <div
                         className="pt-2 border-t border-white/10 space-y-1.5"
-                        title={`Effectif effectif : ${gauge.count} sur ${gauge.requiredSingles} simples min (${gauge.explicitAvailableCount} dispo déclaré(s), ${gauge.assignedValidCount} déjà placé(s) sur la feuille, ${gauge.uncertainCount} incertain(s), ${gauge.unavailableCount} indispo(s))`}
+                        title={`Effectif simples : ${gauge.count} sur ${gauge.requiredSingles} simples min (${gauge.explicitAvailableCount} dispo déclaré(s), ${gauge.assignedValidCount} placé(s) en simple${gauge.doubleOnlyAvailableCount > 0 ? `, ${gauge.doubleOnlyAvailableCount} double seul excl.` : ''}, ${gauge.uncertainCount} incertain(s), ${gauge.unavailableCount} indispo(s))`}
                       >
                         <div className="flex items-center justify-between gap-2 text-[10px]">
                           <span className="text-zinc-300 font-bold inline-flex items-center gap-1.5 tabular-nums">

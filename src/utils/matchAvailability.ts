@@ -55,6 +55,7 @@ export interface MatchAvailabilityGaugeResult {
   requiredSingles: number;
   missing: number;
   explicitAvailableCount: number;
+  doubleOnlyAvailableCount: number;
   assignedValidCount: number;
   assignedTotalCount: number;
   uncertainCount: number;
@@ -382,10 +383,9 @@ export function resolvePlayerAvailabilityForDate(
   return reconcileDispoWithPeriod(freshestDispo, activePeriod);
 }
 
-function getAssignedActiveSlotIds(
+function getAssignedSingleSlotIds(
   comp: MatchComposition | undefined,
-  numSingles: number,
-  numDoubles: number
+  numSingles: number
 ): string[] {
   if (!comp) return [];
   const raw = [
@@ -394,6 +394,19 @@ function getAssignedActiveSlotIds(
     numSingles >= 3 ? comp.simple3Id : undefined,
     numSingles >= 4 ? comp.simple4Id : undefined,
     numSingles >= 5 ? comp.simple5Id : undefined,
+  ].filter((id): id is string => Boolean(id && String(id).trim()));
+
+  return Array.from(new Set(raw));
+}
+
+function getAssignedActiveSlotIds(
+  comp: MatchComposition | undefined,
+  numSingles: number,
+  numDoubles: number
+): string[] {
+  if (!comp) return [];
+  const raw = [
+    ...getAssignedSingleSlotIds(comp, numSingles),
     comp.double1Player1Id,
     comp.double1Player2Id,
     numDoubles >= 2 ? comp.double2Player1Id : undefined,
@@ -517,15 +530,19 @@ export function computeMatchAvailabilityGauge(
     }
   }
 
-  const assignedSlotIds = getAssignedActiveSlotIds(comp, format.numSingles, format.numDoubles);
+  // Seuls les postes de simples comptent pour le minimum de simples requis de la jauge
+  const assignedSingleSlotIds = getAssignedSingleSlotIds(comp, format.numSingles);
+  const assignedAllSlotIds = getAssignedActiveSlotIds(comp, format.numSingles, format.numDoubles);
   const effectiveKeys = new Set<string>();
   const assignedValidKeys = new Set<string>();
   const explicitAvailableKeys = new Set<string>();
+  const doubleOnlyAvailableKeys = new Set<string>();
   const uncertainKeys = new Set<string>();
   const unavailableKeys = new Set<string>();
+  const unavailableAssignedKeys = new Set<string>();
   const unavailableAssignedPlayers: { id: string; nomPrenom: string; motif?: string }[] = [];
 
-  for (const slotId of assignedSlotIds) {
+  for (const slotId of assignedSingleSlotIds) {
     const frozen = (comp?.frozenPlayers || []).find((fp) => fp.adherentId === slotId);
     const adh = findAdherent(slotId, frozen?.licence, frozen?.nomPrenom);
     const resolvedTarget: Pick<Adherent, 'id' | 'licence' | 'nomPrenom'> = adh || {
@@ -543,14 +560,49 @@ export function computeMatchAvailabilityGauge(
 
     if (resolved.statut === 'indisponible') {
       unavailableKeys.add(key);
-      unavailableAssignedPlayers.push({
-        id: resolvedTarget.id,
-        nomPrenom: resolvedTarget.nomPrenom,
-        motif: resolved.motif || resolved.activePeriod?.motif,
-      });
+      if (!unavailableAssignedKeys.has(key)) {
+        unavailableAssignedKeys.add(key);
+        unavailableAssignedPlayers.push({
+          id: resolvedTarget.id,
+          nomPrenom: resolvedTarget.nomPrenom,
+          motif: resolved.motif || resolved.activePeriod?.motif,
+        });
+      }
     } else {
       effectiveKeys.add(key);
       assignedValidKeys.add(key);
+    }
+  }
+
+  // Conserver l'alerte d'indisponibilité si un joueur placé uniquement en double est blessé/absent,
+  // sans jamais le compter dans le minimum de simples requis.
+  const assignedSingleSet = new Set(assignedSingleSlotIds);
+  for (const slotId of assignedAllSlotIds) {
+    if (assignedSingleSet.has(slotId)) continue;
+    const frozen = (comp?.frozenPlayers || []).find((fp) => fp.adherentId === slotId);
+    const adh = findAdherent(slotId, frozen?.licence, frozen?.nomPrenom);
+    const resolvedTarget: Pick<Adherent, 'id' | 'licence' | 'nomPrenom'> = adh || {
+      id: slotId,
+      licence: frozen?.licence || '',
+      nomPrenom: frozen?.nomPrenom || slotId,
+    };
+    const resolved = resolvePlayerAvailabilityForMatch(
+      resolvedTarget,
+      rencontre,
+      indisponibilites,
+      dateDisponibilites
+    );
+    const key = canonicalKey(adh, slotId, frozen?.licence, frozen?.nomPrenom);
+    if (resolved.statut === 'indisponible') {
+      unavailableKeys.add(key);
+      if (!unavailableAssignedKeys.has(key)) {
+        unavailableAssignedKeys.add(key);
+        unavailableAssignedPlayers.push({
+          id: resolvedTarget.id,
+          nomPrenom: resolvedTarget.nomPrenom,
+          motif: resolved.motif || resolved.activePeriod?.motif,
+        });
+      }
     }
   }
 
@@ -599,8 +651,12 @@ export function computeMatchAvailabilityGauge(
     );
 
     if (resolved.statut === 'disponible') {
-      effectiveKeys.add(key);
-      explicitAvailableKeys.add(key);
+      if (resolved.preferenceJeu === 'double_seul') {
+        doubleOnlyAvailableKeys.add(key);
+      } else {
+        effectiveKeys.add(key);
+        explicitAvailableKeys.add(key);
+      }
     } else if (resolved.statut === 'incertain') {
       uncertainKeys.add(key);
     } else if (resolved.statut === 'indisponible') {
@@ -650,8 +706,9 @@ export function computeMatchAvailabilityGauge(
     requiredSingles,
     missing,
     explicitAvailableCount: explicitAvailableKeys.size,
+    doubleOnlyAvailableCount: doubleOnlyAvailableKeys.size,
     assignedValidCount: assignedValidKeys.size,
-    assignedTotalCount: assignedSlotIds.length,
+    assignedTotalCount: assignedSingleSlotIds.length,
     uncertainCount: uncertainKeys.size,
     unavailableCount: unavailableKeys.size,
     unavailableAssignedPlayers,

@@ -321,6 +321,7 @@ export const CompositionModal: React.FC<CompositionModalProps> = ({
     }
     setFormatReduit(!!rencontre.composition?.formatReduit);
     setActiveSlot(null);
+    setIsPlayerSearchFocused(false);
     setBlockedAlertMessage(null);
     setValidationSuccess(null);
     setIsItineraryModalOpen(false);
@@ -336,6 +337,7 @@ export const CompositionModal: React.FC<CompositionModalProps> = ({
   } | null>(null);
 
   const [playerSearchQuery, setPlayerSearchQuery] = useState('');
+  const [isPlayerSearchFocused, setIsPlayerSearchFocused] = useState(false);
   const activeSlotRef = useRef<HTMLDivElement>(null);
   const modalBodyRef = useRef<HTMLDivElement>(null);
 
@@ -346,6 +348,8 @@ export const CompositionModal: React.FC<CompositionModalProps> = ({
       setTimeout(() => {
         activeSlotRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
       }, 100);
+    } else {
+      setIsPlayerSearchFocused(false);
     }
   }, [activeSlot]);
 
@@ -1109,6 +1113,8 @@ export const CompositionModal: React.FC<CompositionModalProps> = ({
     }, compFormat);
     setComposition(updated);
     onSaveComposition(rencontre.id, updated);
+    setActiveSlot(null);
+    setIsPlayerSearchFocused(false);
     setBlockedAlertMessage(null);
     setValidationSuccess("Composition de l'équipe validée !");
     setTimeout(() => setValidationSuccess(null), 3500);
@@ -1503,46 +1509,17 @@ export const CompositionModal: React.FC<CompositionModalProps> = ({
     }),
   };
 
+  const firstMatchTimeSummary = matchOrder.length > 0 ? getMatchTimeSlot(0, matchOrder[0]) : (matchHourInput || '14:00');
+  const lastMatchTimeSummary = matchOrder.length > 0 ? getMatchTimeSlot(matchOrder.length - 1, matchOrder[matchOrder.length - 1]) : firstMatchTimeSummary;
+
   const modalContent = (
     <div 
-      className="fixed inset-0 z-[99999] bg-black/90 backdrop-blur-md flex flex-col items-center justify-center p-2 sm:p-4 overflow-hidden"
+      className="fixed inset-0 z-[99999] bg-black/90 backdrop-blur-md flex flex-col items-center justify-center p-1.5 sm:p-4 overflow-hidden"
       onClick={onClose}
     >
-      {/* ==================== BOUTON FLÉCHÉS & COMPTEUR HORS DE LA BULLE (AU-DESSUS) ==================== */}
-      {hasMultiple && (
-        <div 
-          className="shrink-0 mb-1.5 sm:mb-2.5 z-20 flex items-center justify-center animate-in fade-in slide-in-from-top-2 duration-150"
-          onClick={(e) => e.stopPropagation()}
-        >
-          <div className={`flex items-center gap-2 ${theme.containerBg} ${theme.containerBorder} border-2 rounded-full py-1.5 px-3.5 shadow-2xl shadow-black`}>
-            <button
-              type="button"
-              onClick={handlePrev}
-              aria-label="Rencontre précédente"
-              title="Précédent (Flèche gauche ou glissement)"
-              className="w-7 h-7 rounded-full flex items-center justify-center text-zinc-300 hover:text-white hover:bg-white/10 transition cursor-pointer"
-            >
-              <ChevronLeft className="w-4 h-4" />
-            </button>
-            <span className="text-xs font-mono font-black text-zinc-200 px-2 select-none tracking-wider">
-              {currentIndex + 1} / {totalInList}
-            </span>
-            <button
-              type="button"
-              onClick={handleNext}
-              aria-label="Rencontre suivante"
-              title="Suivant (Flèche droite ou glissement)"
-              className="w-7 h-7 rounded-full flex items-center justify-center text-zinc-300 hover:text-white hover:bg-white/10 transition cursor-pointer"
-            >
-              <ChevronRight className="w-4 h-4" />
-            </button>
-          </div>
-        </div>
-      )}
-
       {/* Bulle principale animée */}
       <div 
-        className="w-full max-w-4xl flex-1 flex flex-col min-h-0 my-auto h-[calc(100dvh-55px)] sm:h-[88vh] max-h-[calc(100dvh-55px)] sm:max-h-[88vh] overflow-hidden"
+        className="w-full max-w-4xl flex-1 flex flex-col min-h-0 my-auto h-[calc(100dvh-12px)] sm:h-[90vh] max-h-[calc(100dvh-12px)] sm:max-h-[90vh] overflow-hidden"
         onTouchStart={handleTouchStart}
         onTouchEnd={handleTouchEnd}
       >
@@ -1562,92 +1539,142 @@ export const CompositionModal: React.FC<CompositionModalProps> = ({
             onClick={(e) => e.stopPropagation()}
           >
             
-            {/* ==================== EN-TÊTE MODALE ==================== */}
-            <div className={`shrink-0 p-3.5 sm:p-6 border-b ${theme.headerBorder} ${theme.headerBg} flex items-start justify-between gap-3 relative`}>
+            {/* ==================== EN-TÊTE MODALE COMPACT ==================== */}
+            <div className={`shrink-0 px-3 py-2.5 sm:px-5 sm:py-4 border-b ${theme.headerBorder} ${theme.headerBg} relative`}>
               <div className={`absolute top-0 right-0 w-36 h-36 ${theme.glowBg} rounded-full blur-2xl pointer-events-none`} />
 
-              <div className="flex items-start space-x-3 relative z-10">
-                <div className="w-10 h-10 sm:w-12 sm:h-12 rounded-2xl bg-gradient-to-br from-[#BF360C] to-[#E65100] flex items-center justify-center text-white shadow-lg shadow-orange-950/60 shrink-0">
-                  <Trophy className="w-5 h-5 sm:w-6 sm:h-6" />
-                </div>
+              <div className="relative z-10 space-y-1">
+                {/* Ligne 1 : Pagination + (métadonnées desktop) + Itinéraire + Fermer */}
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0 flex-1">
+                    {hasMultiple && (
+                      <div className="inline-flex items-center rounded-lg bg-black/45 border border-white/15 shrink-0">
+                        <button
+                          type="button"
+                          onClick={handlePrev}
+                          aria-label="Rencontre précédente"
+                          title="Précédent (Flèche gauche ou glissement)"
+                          className="w-8 h-8 flex items-center justify-center text-zinc-300 hover:text-white hover:bg-white/10 rounded-l-lg transition cursor-pointer"
+                        >
+                          <ChevronLeft className="w-4 h-4" />
+                        </button>
+                        <span className="text-[11px] font-mono font-black text-zinc-200 px-1.5 select-none tabular-nums whitespace-nowrap">
+                          {currentIndex + 1}/{totalInList}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={handleNext}
+                          aria-label="Rencontre suivante"
+                          title="Suivant (Flèche droite ou glissement)"
+                          className="w-8 h-8 flex items-center justify-center text-zinc-300 hover:text-white hover:bg-white/10 rounded-r-lg transition cursor-pointer"
+                        >
+                          <ChevronRight className="w-4 h-4" />
+                        </button>
+                      </div>
+                    )}
 
-                <div>
-                  <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
-                    {rencontre.journee && (
-                      <span className="px-2.5 py-0.5 rounded-full text-[11px] font-black bg-zinc-800 text-amber-300 border border-zinc-700">
-                        {formatJourneeLabel(rencontre.journee)}
+                    <div className="hidden sm:block text-xs text-zinc-300 truncate min-w-0 font-medium">
+                      {rencontre.journee && (
+                        <>
+                          <span className="font-bold text-amber-300">{formatJourneeLabel(rencontre.journee)}</span>
+                          <span aria-hidden="true" className="mx-1.5 text-zinc-500">·</span>
+                        </>
+                      )}
+                      <span className="font-bold text-white">
+                        {rencontre.categorieAgeHomologation}{isMixte ? ' Mixte' : ''}
                       </span>
-                    )}
-                    <span className={`text-[11px] sm:text-xs font-black px-2.5 py-0.5 rounded-full border ${theme.badgeBg}`}>
-                      {rencontre.categorieAgeHomologation}{isMixte ? ' • Mixte' : ''}
-                    </span>
-                    {rencontre.division && (
-                      <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-zinc-800/80 text-zinc-200 border border-zinc-700">
-                        {rencontre.division}
-                      </span>
-                    )}
-                    {rencontre.poule && (
-                      <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-zinc-800/80 text-orange-300 border border-zinc-700">
-                        Poule {rencontre.poule.replace(/poule/i, '').trim()}
-                      </span>
-                    )}
-                    <span className="text-[11px] sm:text-xs text-orange-400 font-bold flex items-center gap-1">
-                      <Calendar className="w-3.5 h-3.5" />
-                      {scheduleCheck.dayName} {matchDateInput}
-                      {!isComiteBye && step1Done ? ` à ${matchHourInput || '14:00'}` : ''}
-                    </span>
-                    {isComiteBye && comiteByeScore && (
-                      <span className="px-2.5 py-0.5 rounded-full text-[11px] font-black bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
-                        Victoire Muzillac {comiteByeScore} (Journée off)
-                      </span>
-                    )}
+                      {rencontre.division && (
+                        <>
+                          <span aria-hidden="true" className="mx-1.5 text-zinc-500">·</span>
+                          <span>{rencontre.division}</span>
+                        </>
+                      )}
+                      {rencontre.poule && (
+                        <>
+                          <span aria-hidden="true" className="mx-1.5 text-zinc-500">·</span>
+                          <span className="text-orange-300">Poule {rencontre.poule.replace(/poule/i, '').trim()}</span>
+                        </>
+                      )}
+                    </div>
                   </div>
 
-                  <h2 className={`text-xl sm:text-2xl font-heading font-black ${theme.nameText} mt-1.5 leading-snug`}>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {!isComiteBye && (
+                      <button
+                        type="button"
+                        onClick={() => setIsItineraryModalOpen(true)}
+                        className="min-h-[36px] px-2.5 sm:px-3 py-1.5 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/50 text-sky-200 hover:text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0"
+                        title={`Itinéraire GPS (${effectiveVenueInfo.title} · ${effectiveVenueInfo.address})`}
+                      >
+                        <Navigation className="w-3.5 h-3.5 shrink-0" />
+                        <span>Itinéraire</span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={onClose}
+                      aria-label="Fermer la fiche"
+                      className={`w-9 h-9 rounded-full ${theme.closeBtn} flex items-center justify-center transition cursor-pointer shrink-0`}
+                    >
+                      <X className="w-4 h-4 sm:w-5 sm:h-5" />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Métadonnées complètes lisibles sur mobile */}
+                <div className="sm:hidden text-[11px] text-zinc-300 font-medium truncate">
+                  {rencontre.journee && (
+                    <>
+                      <span className="font-bold text-amber-300">{formatJourneeLabel(rencontre.journee)}</span>
+                      <span aria-hidden="true" className="mx-1.5 text-zinc-500">·</span>
+                    </>
+                  )}
+                  <span className="font-bold text-white">
+                    {rencontre.categorieAgeHomologation}{isMixte ? ' Mixte' : ''}
+                  </span>
+                  {rencontre.division && (
+                    <>
+                      <span aria-hidden="true" className="mx-1.5 text-zinc-500">·</span>
+                      <span>{rencontre.division}</span>
+                    </>
+                  )}
+                  {rencontre.poule && (
+                    <>
+                      <span aria-hidden="true" className="mx-1.5 text-zinc-500">·</span>
+                      <span className="text-orange-300">Poule {rencontre.poule.replace(/poule/i, '').trim()}</span>
+                    </>
+                  )}
+                </div>
+
+                {/* Ligne 2 : Affiche + Date/Heure synthétique */}
+                <div className="flex flex-col sm:flex-row sm:items-baseline sm:justify-between gap-0.5 sm:gap-3">
+                  <h2 className={`text-base sm:text-xl font-heading font-black ${theme.nameText} leading-snug text-balance`}>
                     {formatMuzillacClubName(rencontre.clubAccueilNom, rencontre.numeroEquipe)}{' '}
                     <span className="text-orange-400 font-normal">vs</span>{' '}
                     {formatMuzillacClubName(rencontre.clubVisiteurNom, rencontre.numeroEquipe)}
                   </h2>
+
+                  <div className="flex items-center gap-2 text-[11px] sm:text-xs font-bold text-orange-300 shrink-0 tabular-nums">
+                    <span className="inline-flex items-center gap-1">
+                      <Calendar className="w-3.5 h-3.5 shrink-0 text-orange-400" />
+                      <span>
+                        {scheduleCheck.dayName} {matchDateInput}
+                        {!isComiteBye && step1Done ? ` · ${matchHourInput || '14:00'}` : ''}
+                      </span>
+                    </span>
+                    {isComiteBye && comiteByeScore && (
+                      <span className="text-emerald-300 font-black">
+                        · Victoire Muzillac {comiteByeScore}
+                      </span>
+                    )}
+                  </div>
                 </div>
               </div>
-
-              <button
-                onClick={onClose}
-                className={`w-8 h-8 sm:w-9 sm:h-9 rounded-full ${theme.closeBtn} flex items-center justify-center transition cursor-pointer shrink-0 relative z-10`}
-              >
-                <X className="w-4 h-4 sm:w-5 sm:h-5" />
-              </button>
             </div>
 
             {/* ==================== CORPS MODALE AVEC DÉFILEMENT VERTICAL STRICT ==================== */}
-            <div ref={modalBodyRef} className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-3.5 sm:p-6 space-y-4 sm:space-y-6 touch-pan-y">
-
-              {/* Adresse de la rencontre & Itinéraire juste sous le bandeau du haut (visible pour tous, y compris adhérents) */}
-              {!isComiteBye && (
-                <div className="p-3 sm:p-3.5 rounded-2xl bg-[#090b0e] border border-[#232934] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs">
-                  <div className="flex items-start gap-2.5 min-w-0">
-                    <MapPin className={`w-4 h-4 mt-0.5 shrink-0 ${effectiveVenueInfo.isExternalVenue ? 'text-sky-400' : 'text-amber-400'}`} />
-                    <div className="min-w-0">
-                      <span className="text-[10px] font-bold text-zinc-400 uppercase tracking-wider block">
-                        Adresse de la rencontre · {effectiveVenueInfo.title}
-                      </span>
-                      <p className="text-xs font-semibold text-white leading-snug mt-0.5">
-                        {effectiveVenueInfo.address}
-                      </p>
-                    </div>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => setIsItineraryModalOpen(true)}
-                    className="min-h-[38px] px-3.5 py-2 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/50 text-sky-200 hover:text-white text-xs font-black inline-flex items-center justify-center gap-1.5 transition cursor-pointer shrink-0 self-start sm:self-center"
-                    title="Ouvrir l'itinéraire GPS (Google Maps, Waze, Plans) et partager la localisation"
-                  >
-                    <Navigation className="w-3.5 h-3.5 shrink-0" />
-                    <span>Itinéraire</span>
-                  </button>
-                </div>
-              )}
+            <div ref={modalBodyRef} className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-3 sm:p-5 space-y-3 sm:space-y-5 touch-pan-y">
 
               {/* ==================== BULLE DE RAPPEL DU RÈGLEMENT FFT ==================== */}
               {!isAdherentView && (() => {
@@ -1853,30 +1880,44 @@ export const CompositionModal: React.FC<CompositionModalProps> = ({
           )}
 
           {/* ==================== BLOC 1 (INDÉPENDANT) : DATE, HEURE, TERRAINS & LIEU ==================== */}
-          {!isAdherentView && !isComiteBye && (canEdit || step1Done) ? (
-          <div className="p-3.5 sm:p-4 rounded-2xl bg-[#090b0e] border border-[#232934] space-y-3">
-            <div className="flex items-center justify-between gap-2 flex-wrap">
-              <h3 className="text-xs font-bold text-zinc-400 uppercase tracking-wider flex items-center gap-1.5">
-                <Calendar className="w-3.5 h-3.5 text-orange-400" />
-                <span>Date, heure, terrains &amp; lieu</span>
-              </h3>
+          {!isAdherentView && !isComiteBye && step1Done && canEdit ? (
+            <button
+              type="button"
+              onClick={handleValidateStep1Logistics}
+              className="w-full min-h-[44px] px-4 py-2.5 rounded-2xl font-bold text-xs flex items-center justify-center gap-2 transition cursor-pointer bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 hover:bg-emerald-500/30"
+              title="Cliquer pour annuler et modifier date, heure, terrains ou lieu"
+            >
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+              <span>Date &amp; heure validées · Annuler</span>
+            </button>
+          ) : !isAdherentView && !isComiteBye && (canEdit || step1Done) ? (
+          <div className={`p-3.5 sm:p-4 rounded-2xl bg-[#090b0e] border ${step1Done ? 'border-emerald-500/35' : 'border-[#232934]'} space-y-3`}>
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+              <div className="min-w-0">
+                <h3 className="text-xs font-bold text-zinc-400 uppercase tracking-wider flex items-center gap-1.5">
+                  <Calendar className={`w-3.5 h-3.5 shrink-0 ${step1Done ? 'text-emerald-400' : 'text-orange-400'}`} />
+                  <span>Date, heure, terrains &amp; lieu</span>
+                </h3>
+                {step1Done && (
+                  <p className="text-xs font-medium text-zinc-200 truncate mt-1 tabular-nums">
+                    {scheduleCheck.dayName} {matchDateInput} à {matchHourInput || '14:00'} · {matchCourtsInput} court{matchCourtsInput > 1 ? 's' : ''} · {effectiveVenueLabel}
+                  </p>
+                )}
+              </div>
               {canEdit && (
                 <button
                   type="button"
                   onClick={handleValidateStep1Logistics}
-                  className={`min-h-[38px] px-3.5 py-1.5 rounded-xl font-bold text-xs flex items-center gap-1.5 transition cursor-pointer ${
-                    step1Done
-                      ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 hover:bg-emerald-500/30'
-                      : 'bg-gradient-to-r from-[#BF360C] to-[#E65100] text-white shadow-md hover:brightness-110'
-                  }`}
-                  title={step1Done ? 'Cliquer pour annuler la validation' : 'Valider date, heure, terrains et lieu'}
+                  className="w-full sm:w-auto min-h-[40px] px-3.5 py-1.5 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0 bg-gradient-to-r from-[#BF360C] to-[#E65100] text-white shadow-md hover:brightness-110"
+                  title="Valider date, heure, terrains et lieu"
                 >
                   <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                  <span>{step1Done ? 'Date & heure validées · Annuler' : 'Valider date & heure'}</span>
+                  <span>Valider date &amp; heure</span>
                 </button>
               )}
             </div>
 
+            {!step1Done && (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
               
               {/* 1. Date avec mini calendrier */}
@@ -2108,9 +2149,13 @@ export const CompositionModal: React.FC<CompositionModalProps> = ({
                     {matchVenueInput}
                   </div>
                 )}
+                <span className="text-[10px] text-zinc-500 truncate block" title={effectiveVenueInfo.address}>
+                  {effectiveVenueInfo.address}
+                </span>
               </div>
 
             </div>
+            )}
           </div>
           ) : !isAdherentView && !isComiteBye ? (
             <div className="p-3.5 sm:p-4 rounded-2xl bg-[#090b0e] border border-[#232934] text-xs">
@@ -2247,22 +2292,33 @@ export const CompositionModal: React.FC<CompositionModalProps> = ({
             <>
               {/* BLOC 2 (INDÉPENDANT) : COMPOSITION DE L'ÉQUIPE (FORMAT LISTE CLAIRE « ENREGISTRER ») */}
               {!isAdherentView && (
-              <div className="space-y-2.5">
-                <div className="flex items-center justify-between gap-2 flex-wrap">
-                  <h4 className="text-xs font-bold text-zinc-400 uppercase tracking-wider flex items-center gap-1.5">
-                    <UserCheck className="w-3.5 h-3.5 text-orange-400" />
-                    <span>
-                      Composition de l&apos;équipe ({uniqueSelectedPlayerCount} joueur{uniqueSelectedPlayerCount > 1 ? 's' : ''} · {selectedPlayerIds.length} poste{selectedPlayerIds.length > 1 ? 's' : ''})
-                    </span>
-                  </h4>
+              <div className={step3Done ? 'p-3.5 sm:p-4 rounded-2xl bg-[#090b0e] border border-emerald-500/35 space-y-2' : 'space-y-2.5'}>
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                  <div className="min-w-0">
+                    <h4 className="text-xs font-bold text-zinc-400 uppercase tracking-wider flex items-center gap-1.5">
+                      <UserCheck className={`w-3.5 h-3.5 shrink-0 ${step3Done ? 'text-emerald-400' : 'text-orange-400'}`} />
+                      <span>
+                        {step3Done
+                          ? "Composition de l'équipe"
+                          : `Composition de l'équipe (${uniqueSelectedPlayerCount} joueur${uniqueSelectedPlayerCount > 1 ? 's' : ''} · ${selectedPlayerIds.length} poste${selectedPlayerIds.length > 1 ? 's' : ''})`}
+                      </span>
+                    </h4>
+                    {step3Done && (
+                      <p className="text-xs font-medium text-zinc-200 truncate mt-1 tabular-nums">
+                        {teamStrength.count}/{compFormat.numSingles} simples · {uniqueSelectedPlayerCount} joueur{uniqueSelectedPlayerCount > 1 ? 's' : ''}
+                        {compFormat.numDoubles > 0 ? ` · ${compFormat.numDoubles} double${compFormat.numDoubles > 1 ? 's' : ''}` : ''}
+                        {teamStrength.ranks.length > 0 ? ` (${teamStrength.ranks.join(' · ')})` : ''}
+                      </p>
+                    )}
+                  </div>
 
                   {canEdit && (
-                    <div className="flex items-center gap-2 flex-wrap">
-                      {compFormat.numDoubles >= 2 && (
+                    <div className="flex items-center gap-2 flex-wrap w-full sm:w-auto shrink-0">
+                      {!step3Done && compFormat.numDoubles >= 2 && (
                         <button
                           type="button"
                           onClick={handleSwapDoubles}
-                          className="min-h-[38px] px-3 py-1.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-orange-300 text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
+                          className="min-h-[38px] px-3 py-1.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-orange-300 text-xs font-bold flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap"
                           title="Intervertir la paire D1 et la paire D2"
                         >
                           <ArrowUpDown className="w-3.5 h-3.5" />
@@ -2274,14 +2330,14 @@ export const CompositionModal: React.FC<CompositionModalProps> = ({
                         type="button"
                         onClick={handleValidateStep3Players}
                         disabled={!step3Done && (hasIneligiblePlayer || ((compFormat.numDoubles >= 2 || compFormat.doubleWeightStrict) && !doublesWeightCheck.isValid))}
-                        className={`min-h-[38px] px-3.5 py-1.5 rounded-xl font-bold text-xs flex items-center gap-1.5 transition ${
+                        className={`min-h-[40px] flex-1 sm:flex-none px-3.5 py-1.5 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 transition whitespace-nowrap shrink-0 ${
                           !step3Done && (hasIneligiblePlayer || ((compFormat.numDoubles >= 2 || compFormat.doubleWeightStrict) && !doublesWeightCheck.isValid))
                             ? 'bg-zinc-800/80 text-zinc-500 border border-zinc-800 cursor-not-allowed'
                             : step3Done
-                              ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 hover:bg-emerald-500/30 cursor-pointer'
+                              ? 'w-full sm:w-auto bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 hover:bg-emerald-500/30 cursor-pointer'
                               : 'bg-sky-600 hover:bg-sky-500 text-white shadow cursor-pointer'
                         }`}
-                        title={step3Done ? 'Cliquer pour annuler la validation' : 'Valider la composition de l’équipe'}
+                        title={step3Done ? 'Cliquer pour annuler et modifier la composition' : 'Valider la composition de l’équipe'}
                       >
                         <UserCheck className="w-3.5 h-3.5 shrink-0" />
                         <span>{step3Done ? 'Composition validée · Annuler' : 'Valider la composition'}</span>
@@ -2290,7 +2346,18 @@ export const CompositionModal: React.FC<CompositionModalProps> = ({
                   )}
                 </div>
 
-                {/* Mini-jauge simplifiée des effectifs disponibles + placés */}
+                {step3Done && liveAvailabilityGauge.unavailableAssignedPlayers.length > 0 && (
+                  <p className="text-[11px] font-bold text-rose-300 flex items-center gap-1.5">
+                    <AlertTriangle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                    <span>
+                      Attention : {liveAvailabilityGauge.unavailableAssignedPlayers.map((p) => `${p.nomPrenom}${p.motif ? ` (${p.motif})` : ''}`).join(', ')} est marqué indisponible pour cette date.
+                    </span>
+                  </p>
+                )}
+
+                {!step3Done && (
+                <>
+                {/* Mini-jauge simplifiée des effectifs disponibles + placés (simples uniquement) */}
                 <div className="p-2.5 sm:px-3.5 rounded-2xl bg-[#0b0e14] border border-[#232934] space-y-1.5">
                   <div className="flex items-center justify-between gap-2 flex-wrap text-[11px]">
                     <div className="flex items-center gap-2 flex-wrap tabular-nums">
@@ -2308,7 +2375,8 @@ export const CompositionModal: React.FC<CompositionModalProps> = ({
                         {liveAvailabilityGauge.count}/{liveAvailabilityGauge.requiredSingles} simples min
                       </span>
                       <span className="text-zinc-400">
-                        ({liveAvailabilityGauge.explicitAvailableCount} dispo déclaré{liveAvailabilityGauge.explicitAvailableCount > 1 ? 's' : ''} · {liveAvailabilityGauge.assignedValidCount} placé{liveAvailabilityGauge.assignedValidCount > 1 ? 's' : ''}
+                        ({liveAvailabilityGauge.explicitAvailableCount} dispo déclaré{liveAvailabilityGauge.explicitAvailableCount > 1 ? 's' : ''} · {liveAvailabilityGauge.assignedValidCount} placé{liveAvailabilityGauge.assignedValidCount > 1 ? 's' : ''} en simple
+                        {liveAvailabilityGauge.doubleOnlyAvailableCount > 0 ? ` · ${liveAvailabilityGauge.doubleOnlyAvailableCount} double seul` : ''}
                         {liveAvailabilityGauge.uncertainCount > 0 ? ` · ${liveAvailabilityGauge.uncertainCount} incertain${liveAvailabilityGauge.uncertainCount > 1 ? 's' : ''}` : ''}
                         {liveAvailabilityGauge.unavailableCount > 0 ? ` · ${liveAvailabilityGauge.unavailableCount} indispo${liveAvailabilityGauge.unavailableCount > 1 ? 's' : ''}` : ''})
                       </span>
@@ -2407,7 +2475,7 @@ export const CompositionModal: React.FC<CompositionModalProps> = ({
                                   : ''
                             }`}
                           >
-                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3">
+                            <div className={`flex ${player ? 'flex-col sm:flex-row sm:items-center' : 'flex-row items-center'} justify-between gap-2 sm:gap-3`}>
                               <div className="flex items-center space-x-3 min-w-0 flex-1">
                                 <span
                                   className={`min-w-[38px] h-7 px-1.5 rounded-lg border font-extrabold flex items-center justify-center text-[11px] shrink-0 ${
@@ -2540,9 +2608,11 @@ export const CompositionModal: React.FC<CompositionModalProps> = ({
                                       type="text"
                                       value={playerSearchQuery}
                                       onChange={(e) => setPlayerSearchQuery(e.target.value)}
+                                      onFocus={() => setIsPlayerSearchFocused(true)}
+                                      onBlur={() => setTimeout(() => setIsPlayerSearchFocused(false), 160)}
                                       placeholder={`Rechercher un joueur pour ${slot.label} (nom, classement)...`}
                                       autoFocus
-                                      className="w-full bg-[#0b0e14] border border-zinc-700 focus:border-orange-500 rounded-xl pl-8 pr-7 py-1.5 text-xs text-white placeholder-zinc-500 outline-none"
+                                      className="w-full bg-[#0b0e14] border border-zinc-700 focus:border-orange-500 rounded-xl pl-8 pr-7 py-2 text-xs text-white placeholder-zinc-500 outline-none"
                                     />
                                     {playerSearchQuery && (
                                       <button
@@ -2561,7 +2631,7 @@ export const CompositionModal: React.FC<CompositionModalProps> = ({
                                   </span>
                                 </div>
 
-                                <div className="max-h-60 overflow-y-auto space-y-1.5 pr-1 touch-pan-y">
+                                <div className="max-h-72 sm:max-h-64 overflow-y-auto space-y-1.5 pr-1 touch-pan-y">
                                   {playersWithEligibility
                                     .filter(item => {
                                       if (!playerSearchQuery.trim()) return true;
@@ -2588,45 +2658,37 @@ export const CompositionModal: React.FC<CompositionModalProps> = ({
                                             if (isDisabled) return;
                                             handleAssignPlayer(adherent, slot.key);
                                           }}
-                                          className={`p-2.5 rounded-xl border transition flex items-center justify-between gap-2 flex-wrap sm:flex-nowrap ${
+                                          className={`p-2.5 rounded-xl border transition flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${
                                             isDisabled
-                                              ? 'bg-[#0e1117] border-zinc-800/80 opacity-60 cursor-not-allowed select-none'
+                                              ? 'bg-[#0b0e14] border-zinc-800/70 opacity-50 cursor-not-allowed select-none'
                                               : isCurrentSlot
-                                                ? 'bg-emerald-950/25 border-emerald-500/40 text-white cursor-default'
+                                                ? 'bg-emerald-950/30 border-emerald-500/45 text-white cursor-default'
                                                 : availStatut === 'indisponible'
-                                                  ? 'bg-[#16131a] border-rose-500/25 hover:border-rose-500/50 cursor-pointer group'
-                                                  : 'bg-[#161a24] border-[#262c3a] hover:border-orange-500/60 hover:bg-[#1c2230] cursor-pointer group'
+                                                  ? 'bg-[#141018] border-rose-500/25 opacity-75 hover:opacity-100 hover:border-rose-500/50 cursor-pointer group'
+                                                  : 'bg-[#161b26] border-[#293142] hover:border-orange-500/60 hover:bg-[#1c2332] cursor-pointer group'
                                           }`}
                                           title={isDisabled ? assignment.details : `Assigner ${adherent.nomPrenom} à ${slot.label}`}
                                         >
-                                          <div className="flex items-center space-x-2.5 min-w-0 flex-1">
-                                            <div className={`w-7 h-7 rounded-lg flex items-center justify-center font-bold text-xs shrink-0 ${
-                                              isDisabled
-                                                ? 'bg-zinc-800/80 text-zinc-500 border border-zinc-700'
-                                                : isCurrentSlot
-                                                  ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
-                                                  : availStatut === 'indisponible'
-                                                    ? 'bg-rose-500/15 text-rose-300 border border-rose-500/30'
-                                                    : 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
-                                            }`}>
-                                              {isDisabled ? <Lock className="w-3 h-3 text-zinc-400" /> : isCurrentSlot ? <Check className="w-3 h-3 text-emerald-400" /> : availStatut === 'indisponible' ? '!' : '✓'}
-                                            </div>
-
-                                            <div className="min-w-0 flex-1">
-                                              <div className="flex items-center space-x-1.5 flex-wrap gap-y-1">
-                                                <span className={`font-heading font-black text-xs truncate ${isDisabled ? 'text-zinc-400' : 'text-white'}`}>
+                                          {/* Ligne 1 : Nom & Prénom + Classement + État dispo */}
+                                          <div className="min-w-0 flex-1 space-y-1">
+                                            <div className="flex items-center justify-between gap-2">
+                                              <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                                                <span className={`font-heading font-black text-xs sm:text-sm truncate ${isDisabled ? 'text-zinc-400' : 'text-white'}`}>
                                                   {adherent.nomPrenom}
                                                 </span>
-                                                <span className="px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-300 text-[10px] font-mono font-bold shrink-0">
-                                                  {adherent.dernierClassTennis}
-                                                </span>
                                                 {itemSurclassement && (
-                                                  <span className="px-1.5 py-0.5 rounded bg-sky-500/15 border border-sky-500/30 text-sky-300 text-[9px] font-bold shrink-0">
+                                                  <span className="px-1.5 py-0.5 rounded bg-sky-500/15 border border-sky-500/30 text-sky-300 text-[9px] font-bold shrink-0 whitespace-nowrap">
                                                     {itemSurclassement}
                                                   </span>
                                                 )}
+                                              </div>
+
+                                              <div className="flex items-center gap-1.5 shrink-0">
+                                                <span className="px-2 py-0.5 rounded-md bg-zinc-800/90 border border-zinc-700/80 text-zinc-100 text-[11px] font-mono font-black tabular-nums whitespace-nowrap">
+                                                  {adherent.dernierClassTennis}
+                                                </span>
                                                 {availStatut !== 'non_repondu' ? (
-                                                  <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold border shrink-0 ${
+                                                  <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold border whitespace-nowrap ${
                                                     availStatut === 'disponible'
                                                       ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
                                                       : availStatut === 'incertain'
@@ -2637,40 +2699,36 @@ export const CompositionModal: React.FC<CompositionModalProps> = ({
                                                       ? `Dispo (${resolvedDispo.preferenceJeu === 'simple_et_double' ? 'S+D' : resolvedDispo.preferenceJeu === 'simple_seul' ? 'S' : 'D'})`
                                                       : availStatut === 'incertain'
                                                         ? 'Incertain'
-                                                        : periodDetail
-                                                          ? `Indispo · ${periodDetail}`
-                                                          : 'Indispo'}
+                                                        : 'Indispo'}
                                                     {resolvedDispo.source === 'capitaine' ? ' · Cap.' : ''}
                                                   </span>
                                                 ) : (
-                                                  <span className="px-1.5 py-0.5 rounded text-[9px] font-medium bg-zinc-800/80 text-zinc-400 border border-zinc-700/60 shrink-0">
+                                                  <span className="text-[10px] font-medium text-zinc-400 whitespace-nowrap">
                                                     Sans réponse
                                                   </span>
                                                 )}
                                               </div>
-
-                                              {isDisabled ? (
-                                                <p className="text-[10px] text-amber-400 font-medium flex items-center gap-1 mt-0.5 truncate">
-                                                  <AlertTriangle className="w-3 h-3 text-amber-400 shrink-0" />
-                                                  <span className="truncate">{assignment.details}</span>
-                                                </p>
-                                              ) : (
-                                                <p className="text-[10px] text-zinc-400 flex items-center gap-1.5 mt-0.5 truncate">
-                                                  <span>Licence {adherent.licence} ({adherent.millesimeLicence || saison})</span>
-                                                  <span>•</span>
-                                                  <span>{adherent.ageSportif ? `${adherent.ageSportif} ans` : adherent.dateNaissance || 'TCM'}</span>
-                                                  {resolvedDispo.commentaire && (
-                                                    <>
-                                                      <span>•</span>
-                                                      <span className="text-zinc-300 truncate">{resolvedDispo.commentaire}</span>
-                                                    </>
-                                                  )}
-                                                </p>
-                                              )}
                                             </div>
+
+                                            {(isDisabled || (availStatut === 'indisponible' && periodDetail) || resolvedDispo.commentaire) && (
+                                              <p className={`text-[10px] truncate ${
+                                                isDisabled
+                                                  ? 'text-amber-400 font-medium'
+                                                  : availStatut === 'indisponible'
+                                                    ? 'text-rose-300'
+                                                    : 'text-zinc-300'
+                                              }`}>
+                                                {isDisabled
+                                                  ? assignment.details
+                                                  : availStatut === 'indisponible' && periodDetail
+                                                    ? periodDetail
+                                                    : resolvedDispo.commentaire}
+                                              </p>
+                                            )}
                                           </div>
 
-                                          <div className="flex items-center gap-1.5 shrink-0 ml-auto">
+                                          {/* Ligne 2 (mobile) / Droite (desktop) : Contrôles Dispo + Assigner */}
+                                          <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0">
                                             {canEdit && onUpdateSingleDisponibilite && (
                                               <div
                                                 className="inline-flex items-center rounded-lg bg-[#0b0e14] border border-zinc-700/80 p-0.5 gap-0.5"
@@ -2683,7 +2741,7 @@ export const CompositionModal: React.FC<CompositionModalProps> = ({
                                                     e.stopPropagation();
                                                     handleCaptainToggleDisponibilite(adherent, 'disponible');
                                                   }}
-                                                  className={`px-1.5 py-1 rounded text-[10px] font-bold transition cursor-pointer ${
+                                                  className={`px-2 py-1 rounded text-[10px] font-bold transition cursor-pointer whitespace-nowrap ${
                                                     availStatut === 'disponible'
                                                       ? 'bg-emerald-600 text-white'
                                                       : 'text-zinc-400 hover:text-emerald-300 hover:bg-emerald-500/15'
@@ -2698,7 +2756,7 @@ export const CompositionModal: React.FC<CompositionModalProps> = ({
                                                     e.stopPropagation();
                                                     handleCaptainToggleDisponibilite(adherent, 'incertain');
                                                   }}
-                                                  className={`px-1.5 py-1 rounded text-[10px] font-bold transition cursor-pointer ${
+                                                  className={`px-2 py-1 rounded text-[10px] font-bold transition cursor-pointer whitespace-nowrap ${
                                                     availStatut === 'incertain'
                                                       ? 'bg-amber-600 text-white'
                                                       : 'text-zinc-400 hover:text-amber-300 hover:bg-amber-500/15'
@@ -2713,7 +2771,7 @@ export const CompositionModal: React.FC<CompositionModalProps> = ({
                                                     e.stopPropagation();
                                                     handleCaptainToggleDisponibilite(adherent, 'indisponible');
                                                   }}
-                                                  className={`px-1.5 py-1 rounded text-[10px] font-bold transition cursor-pointer ${
+                                                  className={`px-2 py-1 rounded text-[10px] font-bold transition cursor-pointer whitespace-nowrap ${
                                                     availStatut === 'indisponible'
                                                       ? 'bg-rose-600 text-white'
                                                       : 'text-zinc-400 hover:text-rose-300 hover:bg-rose-500/15'
@@ -2726,17 +2784,15 @@ export const CompositionModal: React.FC<CompositionModalProps> = ({
                                             )}
 
                                             {isDisabled ? (
-                                              <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-amber-500/20 text-amber-300 border border-amber-500/40 flex items-center gap-1">
-                                                <Lock className="w-2.5 h-2.5 text-amber-400 shrink-0" />
-                                                <span>{assignment.badge}</span>
+                                              <span className="px-2 py-1 rounded-lg text-[10px] font-black bg-amber-500/15 text-amber-300 border border-amber-500/35 whitespace-nowrap">
+                                                {assignment.badge}
                                               </span>
                                             ) : isCurrentSlot ? (
-                                              <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 flex items-center gap-1">
-                                                <CheckCircle2 className="w-2.5 h-2.5 text-emerald-400 shrink-0" />
-                                                <span>Assigné</span>
+                                              <span className="px-2.5 py-1 rounded-lg text-[10px] font-black bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 whitespace-nowrap">
+                                                Assigné
                                               </span>
                                             ) : (
-                                              <span className="px-2.5 py-1 rounded-lg text-[11px] font-black bg-orange-500/20 text-orange-400 border border-orange-500/40 group-hover:bg-orange-500 group-hover:text-white transition">
+                                              <span className="px-3 py-1 rounded-lg text-[11px] font-black bg-orange-500/20 text-orange-300 border border-orange-500/40 group-hover:bg-orange-500 group-hover:text-white transition whitespace-nowrap">
                                                 Assigner
                                               </span>
                                             )}
@@ -2766,21 +2822,33 @@ export const CompositionModal: React.FC<CompositionModalProps> = ({
                     </div>
                   );
                 })()}
+                </>
+                )}
               </div>
               )}
 
               {/* BLOC 3 (INDÉPENDANT) : CRÉNEAUX & ORDRE DES MATCHS (TABLEAU UNIQUE AVEC NOM & CLASSEMENT) */}
-              <div className="p-3.5 sm:p-4 rounded-2xl bg-[#090b0e] border border-[#232934] space-y-3">
-                <div className="flex items-center justify-between gap-2 flex-wrap">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <h4 className="text-xs font-bold text-zinc-400 uppercase tracking-wider flex items-center gap-1.5">
-                      <Clock className="w-3.5 h-3.5 text-orange-400" />
-                      <span>Créneaux &amp; Ordre des matchs ({compFormat.numSingles}S + {compFormat.numDoubles}D)</span>
-                    </h4>
-                    {!step2Done && (
-                      <span className="text-[10px] font-bold text-amber-300 bg-amber-500/15 border border-amber-500/30 px-2 py-0.5 rounded-md">
-                        Provisoire (non validé)
-                      </span>
+              <div className={`p-3.5 sm:p-4 rounded-2xl bg-[#090b0e] border ${canEdit && step2Done ? 'border-emerald-500/35' : 'border-[#232934]'} space-y-3`}>
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <h4 className="text-xs font-bold text-zinc-400 uppercase tracking-wider flex items-center gap-1.5">
+                        <Clock className={`w-3.5 h-3.5 shrink-0 ${step2Done ? 'text-emerald-400' : 'text-orange-400'}`} />
+                        <span>Créneaux &amp; Ordre des matchs ({compFormat.numSingles}S + {compFormat.numDoubles}D)</span>
+                      </h4>
+                      {!step2Done && (
+                        <span className="text-[10px] font-bold text-amber-300 bg-amber-500/15 border border-amber-500/30 px-2 py-0.5 rounded-md">
+                          Provisoire (non validé)
+                        </span>
+                      )}
+                    </div>
+                    {canEdit && step2Done && (
+                      <p className="text-xs font-medium text-zinc-200 truncate mt-1 tabular-nums">
+                        {matchOrder.length} matchs · {firstMatchTimeSummary}
+                        {lastMatchTimeSummary !== firstMatchTimeSummary ? ` → ${lastMatchTimeSummary}` : ''}
+                        {' · '}
+                        {matchOrder.join(' · ')}
+                      </p>
                     )}
                   </div>
 
@@ -2788,12 +2856,12 @@ export const CompositionModal: React.FC<CompositionModalProps> = ({
                     <button
                       type="button"
                       onClick={handleValidateStep2Order}
-                      className={`min-h-[38px] px-3.5 py-1.5 rounded-xl font-bold text-xs flex items-center gap-1.5 transition cursor-pointer ${
+                      className={`w-full sm:w-auto min-h-[40px] px-3.5 py-1.5 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0 ${
                         step2Done
                           ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 hover:bg-emerald-500/30'
                           : 'bg-gradient-to-r from-[#BF360C] to-[#E65100] text-white shadow hover:brightness-110'
                       }`}
-                      title={step2Done ? "Cliquer pour annuler la validation de l'ordre" : "Valider l'ordre et les créneaux"}
+                      title={step2Done ? "Cliquer pour annuler la validation et modifier l'ordre" : "Valider l'ordre et les créneaux"}
                     >
                       <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
                       <span>{step2Done ? 'Ordre validé · Annuler' : "Valider l'ordre"}</span>
@@ -2801,6 +2869,8 @@ export const CompositionModal: React.FC<CompositionModalProps> = ({
                   )}
                 </div>
 
+                {!(canEdit && step2Done) && (
+                <>
                 {/* Rappel 1 ligne du format officiel */}
                 <p className="text-[11px] text-zinc-400 flex items-start gap-1.5">
                   <Info className="w-3.5 h-3.5 text-orange-400 shrink-0 mt-0.5" />
@@ -2994,195 +3064,210 @@ export const CompositionModal: React.FC<CompositionModalProps> = ({
                     })}
                   </div>
                 )}
+                </>
+                )}
               </div>
             </>
           )}
 
-        </div>
-
-        {/* ==================== PIED DE PAGE ET ACTIONS ==================== */}
-        {(showInlinePushSecret || pushStatusMsg) && !isAdherentView && (
-          <div className="shrink-0 px-3 sm:px-5 py-2.5 border-t border-[#252b37] bg-[#0e1218] space-y-2">
-            {pushStatusMsg && (
-              <div
-                className={`px-3 py-2 rounded-xl border text-xs flex items-center justify-between gap-2 ${
-                  pushStatusMsg.type === 'ok'
-                    ? 'bg-emerald-500/10 border-emerald-500/35 text-emerald-200'
-                    : 'bg-red-500/10 border-red-500/35 text-red-200'
-                }`}
-              >
-                <span>{pushStatusMsg.text}</span>
-                <button
-                  type="button"
-                  onClick={() => setPushStatusMsg(null)}
-                  className="text-zinc-400 hover:text-white cursor-pointer shrink-0"
-                  aria-label="Fermer le message Push"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            )}
-
-            {showInlinePushSecret && !staffPushToken && (
-              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 bg-[#141923] border border-amber-500/30 rounded-xl p-2.5">
-                <div className="text-[11px] text-amber-200 flex-1 min-w-0">
-                  <span className="font-bold">Pass Push ou clé requis :</span>{' '}
-                  <span className="text-zinc-400">
-                    connectez-vous via Mon Espace Adhérent ou saisissez votre Pass Push.
-                  </span>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <input
-                    type="password"
-                    value={inlinePushSecretInput}
-                    onChange={(e) => setInlinePushSecretInput(e.target.value)}
-                    placeholder="Pass Push / clé…"
-                    className="w-40 sm:w-44 px-2.5 py-1.5 rounded-lg bg-[#0b0e14] border border-zinc-700 text-xs text-white focus:outline-none focus:border-amber-400"
-                  />
-                  <button
-                    type="button"
-                    disabled={isSendingPush || !inlinePushSecretInput.trim()}
-                    onClick={() => void handleNotifyPlayersPush(inlinePushSecretInput)}
-                    className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white text-xs font-bold flex items-center gap-1 cursor-pointer shrink-0"
-                  >
-                    {isSendingPush ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
-                    <span>Valider & envoyer</span>
-                  </button>
-                  {onOpenPushModal && (
-                    <button
-                      type="button"
-                      onClick={onOpenPushModal}
-                      className="px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-[11px] font-semibold cursor-pointer shrink-0"
-                    >
-                      Aide
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => setShowInlinePushSecret(false)}
-                    className="p-1.5 rounded-lg text-zinc-400 hover:text-white cursor-pointer"
-                    aria-label="Annuler"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-        )}
-
-        <div className={`shrink-0 p-3 sm:p-5 border-t border-[#252b37] bg-[#11141a] flex flex-col sm:flex-row items-center gap-2.5 sm:gap-3 ${isAdherentView ? 'justify-end' : 'justify-between'}`}>
-          
+          {/* ==================== NOTIFICATIONS & SMS EN FIN DE CARTOUCHE ==================== */}
           {!isAdherentView && (
-          <div className="flex items-center gap-2 w-full sm:w-auto flex-wrap">
-            {canEdit && onSendPersonalizedPush && !isComiteBye && (
-              <button
-                type="button"
-                disabled={isSendingPush || convocationPushPayloads.length === 0}
-                onClick={() => void handleNotifyPlayersPush()}
-                className="flex-1 sm:flex-none px-3.5 py-2.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 disabled:opacity-45 border border-amber-500/40 text-amber-200 hover:text-white text-xs font-bold transition flex items-center justify-center gap-2 cursor-pointer disabled:cursor-not-allowed"
-                title={
-                  convocationPushPayloads.length > 0
-                    ? `Envoyer une convocation Push personnalisée (poste & horaire) à ${convocationPushPayloads.length} joueur(s)`
-                    : 'Sélectionnez au moins un joueur licencié pour envoyer la convocation Push'
-                }
-              >
-                {isSendingPush ? (
-                  <Loader2 className="w-4 h-4 text-amber-400 animate-spin shrink-0" />
-                ) : (
-                  <Bell className="w-4 h-4 text-amber-400 shrink-0" />
+            <div className="p-3.5 sm:p-4 rounded-2xl bg-[#090b0e] border border-[#232934] space-y-3">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <h4 className="text-xs font-bold text-zinc-400 uppercase tracking-wider flex items-center gap-1.5">
+                  <Bell className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                  <span>Notifications Push &amp; SMS</span>
+                </h4>
+              </div>
+
+              {(showInlinePushSecret || pushStatusMsg) && (
+                <div className="space-y-2">
+                  {pushStatusMsg && (
+                    <div
+                      className={`px-3 py-2 rounded-xl border text-xs flex items-center justify-between gap-2 ${
+                        pushStatusMsg.type === 'ok'
+                          ? 'bg-emerald-500/10 border-emerald-500/35 text-emerald-200'
+                          : 'bg-red-500/10 border-red-500/35 text-red-200'
+                      }`}
+                    >
+                      <span>{pushStatusMsg.text}</span>
+                      <button
+                        type="button"
+                        onClick={() => setPushStatusMsg(null)}
+                        className="text-zinc-400 hover:text-white cursor-pointer shrink-0"
+                        aria-label="Fermer le message Push"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  )}
+
+                  {showInlinePushSecret && !staffPushToken && (
+                    <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 bg-[#141923] border border-amber-500/30 rounded-xl p-2.5">
+                      <div className="text-[11px] text-amber-200 flex-1 min-w-0">
+                        <span className="font-bold">Pass Push ou clé requis :</span>{' '}
+                        <span className="text-zinc-400">
+                          connectez-vous via Mon Espace Adhérent ou saisissez votre Pass Push.
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <input
+                          type="password"
+                          value={inlinePushSecretInput}
+                          onChange={(e) => setInlinePushSecretInput(e.target.value)}
+                          placeholder="Pass Push / clé…"
+                          className="w-40 sm:w-44 px-2.5 py-1.5 rounded-lg bg-[#0b0e14] border border-zinc-700 text-xs text-white focus:outline-none focus:border-amber-400"
+                        />
+                        <button
+                          type="button"
+                          disabled={isSendingPush || !inlinePushSecretInput.trim()}
+                          onClick={() => void handleNotifyPlayersPush(inlinePushSecretInput)}
+                          className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white text-xs font-bold flex items-center gap-1 cursor-pointer shrink-0 whitespace-nowrap"
+                        >
+                          {isSendingPush ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
+                          <span>Valider &amp; envoyer</span>
+                        </button>
+                        {onOpenPushModal && (
+                          <button
+                            type="button"
+                            onClick={onOpenPushModal}
+                            className="px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-[11px] font-semibold cursor-pointer shrink-0"
+                          >
+                            Aide
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setShowInlinePushSecret(false)}
+                          className="p-1.5 rounded-lg text-zinc-400 hover:text-white cursor-pointer"
+                          aria-label="Annuler"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                {canEdit && onSendPersonalizedPush && !isComiteBye && (
+                  <button
+                    type="button"
+                    disabled={isSendingPush || convocationPushPayloads.length === 0}
+                    onClick={() => void handleNotifyPlayersPush()}
+                    className="min-h-[44px] px-3.5 py-2.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 disabled:opacity-45 border border-amber-500/40 text-amber-200 hover:text-white text-xs font-bold transition flex items-center justify-center gap-2 cursor-pointer disabled:cursor-not-allowed whitespace-nowrap"
+                    title={
+                      convocationPushPayloads.length > 0
+                        ? `Envoyer une convocation Push personnalisée (poste & horaire) à ${convocationPushPayloads.length} joueur(s)`
+                        : 'Sélectionnez au moins un joueur licencié pour envoyer la convocation Push'
+                    }
+                  >
+                    {isSendingPush ? (
+                      <Loader2 className="w-4 h-4 text-amber-400 animate-spin shrink-0" />
+                    ) : (
+                      <Bell className="w-4 h-4 text-amber-400 shrink-0" />
+                    )}
+                    <span>Notifier convoqués ({convocationPushPayloads.length})</span>
+                  </button>
                 )}
-                <span>Notifier convoqués ({convocationPushPayloads.length})</span>
-              </button>
-            )}
 
-            <a
-              href={playersSmsHref}
-              onClick={() => {
-                navigator.clipboard?.writeText(playersSmsText).catch(() => {});
-                setCopiedPlayersSms(true);
-                setTimeout(() => setCopiedPlayersSms(false), 2000);
-              }}
-              className="flex-1 sm:flex-none px-3.5 py-2.5 rounded-xl bg-[#1a1f29] hover:bg-[#252c3a] border border-[#2c3444] text-zinc-200 hover:text-white text-xs font-bold transition flex items-center justify-center gap-2 cursor-pointer"
-              title="Ouvrir l'application SMS avec la feuille de match complète pour les joueurs"
-            >
-              {copiedPlayersSms ? <Check className="w-4 h-4 text-emerald-400 shrink-0" /> : <MessageSquare className="w-4 h-4 text-orange-400 shrink-0" />}
-              <span>{copiedPlayersSms ? 'SMS ouvert !' : 'SMS pour les joueurs'}</span>
-            </a>
+                <a
+                  href={playersSmsHref}
+                  onClick={() => {
+                    navigator.clipboard?.writeText(playersSmsText).catch(() => {});
+                    setCopiedPlayersSms(true);
+                    setTimeout(() => setCopiedPlayersSms(false), 2000);
+                  }}
+                  className="min-h-[44px] px-3.5 py-2.5 rounded-xl bg-[#141822] hover:bg-[#1e2432] border border-[#2c3444] text-zinc-200 hover:text-white text-xs font-bold transition flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
+                  title="Ouvrir l'application SMS avec la feuille de match complète pour les joueurs"
+                >
+                  {copiedPlayersSms ? <Check className="w-4 h-4 text-emerald-400 shrink-0" /> : <MessageSquare className="w-4 h-4 text-orange-400 shrink-0" />}
+                  <span>{copiedPlayersSms ? 'SMS ouvert !' : 'SMS pour les joueurs'}</span>
+                </a>
 
-            <a
-              href={opponentSmsHref}
-              onClick={() => {
-                navigator.clipboard?.writeText(opponentSmsText).catch(() => {});
-                setCopiedOpponentSms(true);
-                setTimeout(() => setCopiedOpponentSms(false), 2000);
-              }}
-              className="flex-1 sm:flex-none px-3.5 py-2.5 rounded-xl bg-[#1a1f29] hover:bg-[#252c3a] border border-[#2c3444] text-zinc-200 hover:text-white text-xs font-bold transition flex items-center justify-center gap-2 cursor-pointer"
-              title="Ouvrir l'application SMS avec l'ordre et les horaires pour l'équipe adversaire"
-            >
-              {copiedOpponentSms ? <Check className="w-4 h-4 text-emerald-400 shrink-0" /> : <MessageSquare className="w-4 h-4 text-sky-400 shrink-0" />}
-              <span>{copiedOpponentSms ? 'SMS ouvert !' : "SMS pour l'équipe adversaire"}</span>
-            </a>
-          </div>
+                <a
+                  href={opponentSmsHref}
+                  onClick={() => {
+                    navigator.clipboard?.writeText(opponentSmsText).catch(() => {});
+                    setCopiedOpponentSms(true);
+                    setTimeout(() => setCopiedOpponentSms(false), 2000);
+                  }}
+                  className="min-h-[44px] px-3.5 py-2.5 rounded-xl bg-[#141822] hover:bg-[#1e2432] border border-[#2c3444] text-zinc-200 hover:text-white text-xs font-bold transition flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
+                  title="Ouvrir l'application SMS avec l'ordre et les horaires pour l'équipe adversaire"
+                >
+                  {copiedOpponentSms ? <Check className="w-4 h-4 text-emerald-400 shrink-0" /> : <MessageSquare className="w-4 h-4 text-sky-400 shrink-0" />}
+                  <span>{copiedOpponentSms ? 'SMS ouvert !' : "SMS équipe adversaire"}</span>
+                </a>
+              </div>
+            </div>
           )}
 
-          <div className="flex items-center space-x-2.5 w-full sm:w-auto justify-end">
-            <button
-              onClick={onClose}
-              className="flex-1 sm:flex-none px-4 py-2.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-xs font-bold transition cursor-pointer"
-            >
-              Fermer
-            </button>
+        </div>
 
-            {!canEdit ? (
-              <div className="flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-emerald-950/40 border border-emerald-500/30 text-emerald-300 text-xs font-bold shadow-sm">
-                <ShieldCheck className="w-4 h-4 text-emerald-400" />
-                <span>Mode consultation adhérent</span>
-              </div>
-            ) : (
-              <div className="flex items-center gap-2">
-                {!selectedSpreadsheetId && onOpenGoogleSyncModal && (
-                  <button
-                    onClick={onOpenGoogleSyncModal}
-                    className="px-3.5 py-2.5 rounded-xl bg-emerald-950/40 hover:bg-emerald-900/50 border border-emerald-500/40 text-emerald-300 hover:text-white text-xs font-bold transition flex items-center gap-1.5 cursor-pointer"
-                    title="Connecter Google Sheets pour sauvegarder la feuille de match"
-                  >
-                    <FileSpreadsheet className="w-4 h-4 text-emerald-400" />
-                    <span>Lier Google Sheets</span>
-                  </button>
-                )}
+        {/* ==================== PIED DE PAGE ALLÉGÉ (MASQUÉ SUR MOBILE LORS DE LA RECHERCHE CLAVIER) ==================== */}
+        <div
+          className={`shrink-0 px-3 py-2.5 sm:px-5 sm:py-3.5 border-t border-[#252b37] bg-[#11141a] ${
+            isPlayerSearchFocused ? 'hidden sm:flex' : 'flex'
+          } items-center gap-2 sm:gap-3 justify-end`}
+        >
+          <button
+            type="button"
+            onClick={onClose}
+            className="min-h-[42px] px-4 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-xs font-bold transition cursor-pointer whitespace-nowrap"
+          >
+            Fermer
+          </button>
 
+          {!canEdit ? (
+            <div className="min-h-[42px] flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-950/40 border border-emerald-500/30 text-emerald-300 text-xs font-bold shadow-sm whitespace-nowrap">
+              <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
+              <span>Mode consultation adhérent</span>
+            </div>
+          ) : (
+            <div className="flex items-center gap-2 flex-1 sm:flex-none justify-end">
+              {!selectedSpreadsheetId && onOpenGoogleSyncModal && (
                 <button
                   type="button"
-                  onClick={handleValidateMatchSheet}
-                  disabled={hasIneligiblePlayer || ((compFormat.numDoubles >= 2 || compFormat.doubleWeightStrict) && !doublesWeightCheck.isValid)}
-                  className={`flex-1 sm:flex-none px-6 py-2.5 rounded-xl font-heading font-black text-xs sm:text-sm flex items-center justify-center gap-2 transition cursor-pointer shadow-lg ${
-                    hasIneligiblePlayer || ((compFormat.numDoubles >= 2 || compFormat.doubleWeightStrict) && !doublesWeightCheck.isValid)
-                      ? 'bg-zinc-800 text-zinc-500 cursor-not-allowed border border-zinc-700'
-                      : 'bg-gradient-to-r from-emerald-600 via-emerald-700 to-emerald-800 hover:brightness-110 active:scale-95 text-white shadow-emerald-950/60'
-                  }`}
+                  onClick={onOpenGoogleSyncModal}
+                  className="min-h-[42px] px-3 py-2 rounded-xl bg-emerald-950/40 hover:bg-emerald-900/50 border border-emerald-500/40 text-emerald-300 hover:text-white text-xs font-bold transition flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                  title="Connecter Google Sheets pour sauvegarder la feuille de match"
                 >
-                  {hasIneligiblePlayer ? (
-                    <>
-                      <Lock className="w-4 h-4" />
-                      <span>Validation bloquée (FFT)</span>
-                    </>
-                  ) : (compFormat.numDoubles >= 2 || compFormat.doubleWeightStrict) && !doublesWeightCheck.isValid ? (
-                    <>
-                      <Lock className="w-4 h-4" />
-                      <span>Inverser les doubles (FFT)</span>
-                    </>
-                  ) : (
-                    <>
-                      <FileSpreadsheet className="w-4 h-4" />
-                      <span>Enregistrer</span>
-                    </>
-                  )}
+                  <FileSpreadsheet className="w-4 h-4 text-emerald-400 shrink-0" />
+                  <span className="hidden sm:inline">Lier Google Sheets</span>
+                  <span className="sm:hidden">Sheets</span>
                 </button>
-              </div>
-            )}
-          </div>
+              )}
 
+              <button
+                type="button"
+                onClick={handleValidateMatchSheet}
+                disabled={hasIneligiblePlayer || ((compFormat.numDoubles >= 2 || compFormat.doubleWeightStrict) && !doublesWeightCheck.isValid)}
+                className={`min-h-[42px] flex-1 sm:flex-none px-5 py-2 rounded-xl font-heading font-black text-xs sm:text-sm flex items-center justify-center gap-2 transition cursor-pointer shadow-lg whitespace-nowrap ${
+                  hasIneligiblePlayer || ((compFormat.numDoubles >= 2 || compFormat.doubleWeightStrict) && !doublesWeightCheck.isValid)
+                    ? 'bg-zinc-800 text-zinc-500 cursor-not-allowed border border-zinc-700'
+                    : 'bg-gradient-to-r from-emerald-600 via-emerald-700 to-emerald-800 hover:brightness-110 active:scale-95 text-white shadow-emerald-950/60'
+                }`}
+              >
+                {hasIneligiblePlayer ? (
+                  <>
+                    <Lock className="w-4 h-4 shrink-0" />
+                    <span>Validation bloquée (FFT)</span>
+                  </>
+                ) : (compFormat.numDoubles >= 2 || compFormat.doubleWeightStrict) && !doublesWeightCheck.isValid ? (
+                  <>
+                    <Lock className="w-4 h-4 shrink-0" />
+                    <span>Inverser les doubles (FFT)</span>
+                  </>
+                ) : (
+                  <>
+                    <FileSpreadsheet className="w-4 h-4 shrink-0" />
+                    <span>Enregistrer</span>
+                  </>
+                )}
+              </button>
+            </div>
+          )}
         </div>
 
       </motion.div>
