@@ -597,18 +597,33 @@ export const AdherentsTab: React.FC<AdherentsTabProps> = ({
                   </div>
 
                   {(userRole === 'admin' || userRole === 'bureau') && !isSelectionMode && (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setSelectedAttestationAdherent(adh);
-                      }}
-                      className="min-h-[32px] px-2.5 py-1 rounded-xl text-[11px] font-bold bg-emerald-500/15 hover:bg-emerald-500/30 text-emerald-300 hover:text-white border border-emerald-500/35 transition flex items-center gap-1 cursor-pointer shadow-sm shrink-0"
-                      title="Générer l'attestation PDF officielle (Bureau / Admin)"
-                    >
-                      <FileText className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                      <span>Attestation</span>
-                    </button>
+                    isOwed ? (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setSelectedRelanceAdherent(adh);
+                        }}
+                        className="min-h-[32px] px-2.5 py-1 rounded-xl text-[11px] font-bold bg-rose-500/20 hover:bg-rose-500/35 text-rose-200 hover:text-white border border-rose-500/40 transition flex items-center gap-1 cursor-pointer shadow-sm shrink-0"
+                        title={`Envoyer une relance pour le solde dû de ${Math.abs(adh.soldeDu)} €`}
+                      >
+                        <Send className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                        <span>Relance</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setSelectedAttestationAdherent(adh);
+                        }}
+                        className="min-h-[32px] px-2.5 py-1 rounded-xl text-[11px] font-bold bg-emerald-500/15 hover:bg-emerald-500/30 text-emerald-300 hover:text-white border border-emerald-500/35 transition flex items-center gap-1 cursor-pointer shadow-sm shrink-0"
+                        title="Générer l'attestation PDF officielle (Bureau / Admin)"
+                      >
+                        <FileText className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                        <span>Attestation</span>
+                      </button>
+                    )
                   )}
                 </div>
 

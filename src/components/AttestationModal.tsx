@@ -134,7 +134,7 @@ export const AttestationModal: React.FC<AttestationModalProps> = ({
     adresse: clubInfo.adresse || 'Complexe du Clos des Moines, Rue du Stade',
     codePostal: clubInfo.codePostal || '56190',
     ville: clubInfo.ville || 'Muzillac',
-    telephone: clubInfo.telephone || '02 97 41 67 80',
+    telephone: clubInfo.telephone || '02 97 41 58 90',
     email: clubInfo.email || 'tennisclubmuzillac@gmail.com',
     rna: clubInfo.rna || 'W563001859',
     siret: clubInfo.siret || '439 123 456 00012',
@@ -152,7 +152,7 @@ export const AttestationModal: React.FC<AttestationModalProps> = ({
         adresse: clubInfo.adresse || 'Complexe du Clos des Moines, Rue du Stade',
         codePostal: clubInfo.codePostal || '56190',
         ville: clubInfo.ville || 'Muzillac',
-        telephone: clubInfo.telephone || '02 97 41 67 80',
+        telephone: clubInfo.telephone || '02 97 41 58 90',
         email: clubInfo.email || 'tennisclubmuzillac@gmail.com',
         rna: clubInfo.rna || 'W563001859',
         siret: clubInfo.siret || '439 123 456 00012',
@@ -903,7 +903,7 @@ export const AttestationModal: React.FC<AttestationModalProps> = ({
                         value={editClub.telephone || ''}
                         onChange={(e) => setEditClub((prev: ClubInfo) => ({ ...prev, telephone: e.target.value }))}
                         className="w-1/2 bg-[#10131a] border border-zinc-700 rounded-xl px-2.5 py-2 text-white focus:border-orange-500 outline-none"
-                        placeholder="02 97 41 67 80"
+                        placeholder="02 97 41 58 90"
                       />
                       <input
                         type="email"
@@ -1536,7 +1536,7 @@ export const AttestationModal: React.FC<AttestationModalProps> = ({
                     Numéro d'affiliation FFT : <strong>{editClub.codeClub || '52 56 0212'}</strong>
                   </p>
                   <p className="text-[11px] text-black">
-                    Contact : {editClub.telephone || '02 97 41 67 80'} | {editClub.email || 'tennisclubmuzillac@gmail.com'}
+                    Contact : {editClub.telephone || '02 97 41 58 90'} | {editClub.email || 'tennisclubmuzillac@gmail.com'}
                   </p>
                 </div>
               </div>

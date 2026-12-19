@@ -111,7 +111,7 @@ export const AttestationDocument: React.FC<AttestationDocumentProps> = ({
               Numéro d'affiliation FFT : <strong>{clubInfo.codeClub || '52 56 0212'}</strong>
             </p>
             <p className="text-[11px] text-black">
-              Contact : {clubInfo.telephone || '02 97 41 67 80'} |{' '}
+              Contact : {clubInfo.telephone || '02 97 41 58 90'} |{' '}
               {clubInfo.email || 'tennisclubmuzillac@gmail.com'}
             </p>
           </div>

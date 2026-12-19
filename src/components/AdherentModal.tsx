@@ -334,10 +334,10 @@ export const AdherentModal: React.FC<AdherentModalProps> = ({
               </a>
             </div>
 
-            {/* Raccourcis complémentaires : Attestation Officielle & Relance */}
-            {(onOpenAttestation || onOpenRelance) && (
+            {/* Raccourcis complémentaires : Attestation Officielle (si à jour) ou Relance (si solde dû) */}
+            {((onOpenAttestation && !isOwed) || (onOpenRelance && isOwed)) && (
               <div className={`shrink-0 flex items-center gap-2 p-2.5 sm:px-5 border-b ${theme.headerBorder} bg-black/20`}>
-                {onOpenAttestation && (
+                {onOpenAttestation && !isOwed && (
                   <button
                     type="button"
                     onClick={() => onOpenAttestation(adherent)}
@@ -352,7 +352,7 @@ export const AdherentModal: React.FC<AdherentModalProps> = ({
                   <button
                     type="button"
                     onClick={() => onOpenRelance(adherent)}
-                    className="flex-1 flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-xl text-xs font-bold bg-rose-500/20 hover:bg-rose-500/35 text-rose-200 hover:text-white border border-rose-500/40 transition cursor-pointer animate-pulse"
+                    className="flex-1 flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-xl text-xs font-bold bg-rose-500/20 hover:bg-rose-500/35 text-rose-200 hover:text-white border border-rose-500/40 transition cursor-pointer"
                     title={`Relancer l'adhérent pour son solde dû de ${Math.abs(adherent.soldeDu)} €`}
                   >
                     <AlertCircle className="w-3.5 h-3.5 text-rose-400" />

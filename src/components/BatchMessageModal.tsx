@@ -19,6 +19,7 @@ import {
   CheckCircle2,
   PhoneOff,
   Sparkles,
+  FileDown,
 } from 'lucide-react';
 import { Adherent, ClubInfo } from '../types/tennis';
 import {
@@ -28,6 +29,15 @@ import {
   buildSmsHref,
   buildWhatsAppHref,
 } from '../utils/phoneUtils';
+import {
+  RELANCE_TEMPLATE_META,
+  RIB_PDF_PATH,
+  buildRelanceEmailBody,
+  buildRelanceEmailSubject,
+  buildRelanceSms,
+  detectRelanceTemplateType,
+  formatMontantEur,
+} from '../utils/relanceTemplates';
 
 export type BatchModalMode = 'sms' | 'whatsapp' | 'relance';
 
@@ -55,36 +65,6 @@ function personalizeMessage(template: string, adh: Adherent): string {
   return template
     .replace(/\{prenom\}/gi, prenom)
     .replace(/\{nom\}/gi, adh.nomPrenom || prenom);
-}
-
-function buildDefaultRelanceSms(adh: Adherent, clubInfo: ClubInfo): string {
-  const montantAbs = Math.abs(adh.soldeDu || 0);
-  return `Bonjour ${adh.nomPrenom},
-Le Tennis Club de Muzillac (TCM) vous informe qu'un solde restant dû de ${montantAbs} € est en attente pour votre adhésion / cours de tennis de la saison 2026/2027.
-Merci de bien vouloir procéder à son règlement au club-house (permanences mercredi & samedi) ou par virement bancaire.
-Sportivement, Le TCM (${clubInfo.telephone || '06 62 43 24 64'})`;
-}
-
-function buildDefaultRelanceEmail(adh: Adherent, clubInfo: ClubInfo): string {
-  const montantAbs = Math.abs(adh.soldeDu || 0);
-  return `Bonjour ${adh.nomPrenom},
-
-Sauf erreur de notre part, votre compte adhérent au Tennis Club de Muzillac présente un solde restant dû de ${montantAbs} € pour votre inscription et/ou cours de tennis de la saison sportive 2026/2027 (${adh.groupeEnseignement || 'Formule TCM'}).
-
-Nous vous remercions de bien vouloir régulariser ce montant selon votre convenance :
-- Par chèque à l'ordre du "Tennis Club de Muzillac" déposé dans la boîte aux lettres du club-house
-- En espèces lors des permanences (mercredi après-midi & samedi matin)
-- Par virement bancaire sur le compte du TCM${clubInfo.ribIban ? ` (IBAN : ${clubInfo.ribIban})` : ''}
-- En ligne par carte bancaire : connectez-vous à votre compte Ten'Up (https://tenup.fft.fr), récupérez le montant à payer dans votre panier puis basculez depuis Ten'Up vers HelloAsso pour régler votre panier Ten'Up et votre licence FFT.
-${clubInfo.helloAssoUrl ? `(Page de présentation du club sur HelloAsso : ${clubInfo.helloAssoUrl})\n` : ''}
-Si vous avez déjà effectué votre paiement ces derniers jours, nous vous remercions de ne pas tenir compte de cette relance.
-
-Restant à votre disposition pour toute question,
-Bien sportivement,
-
-Le Bureau du Tennis Club de Muzillac (TCM)
-${clubInfo.telephone || '06 62 43 24 64'} • ${clubInfo.email || 'tennisclubmuzillac@gmail.com'}
-${clubInfo.adresse || 'Complexe du Clos des Moines, Rue du Stade'}, ${clubInfo.codePostal || '56190'} ${clubInfo.ville || 'Muzillac'}`;
 }
 
 export const BatchMessageModal: React.FC<BatchMessageModalProps> = ({
@@ -173,9 +153,10 @@ export const BatchMessageModal: React.FC<BatchMessageModalProps> = ({
     if (relanceCustomTexts[key] !== undefined) {
       return relanceCustomTexts[key];
     }
+    const tplType = detectRelanceTemplateType(adh);
     return channel === 'email'
-      ? buildDefaultRelanceEmail(adh, clubInfo)
-      : buildDefaultRelanceSms(adh, clubInfo);
+      ? buildRelanceEmailBody(adh, clubInfo, tplType)
+      : buildRelanceSms(adh, clubInfo, tplType);
   };
 
   const handleRelanceTextChange = (adhId: string, channel: 'sms' | 'whatsapp' | 'email', val: string) => {
@@ -624,31 +605,48 @@ export const BatchMessageModal: React.FC<BatchMessageModalProps> = ({
                       showAmountBadge
                       onSelectIndex={setCurrentIndex}
                       renderAction={(member) => {
-                        const montantAbs = Math.abs(member.soldeDu || 0);
+                        const montantStr = formatMontantEur(member.soldeDu);
+                        const activeTemplate = detectRelanceTemplateType(member);
                         const relanceText = getRelanceText(member, relanceChannel);
                         const smsPhone = toSmsRecipient(member.telephonePortable);
                         const waPhone = toWhatsAppPhone(member.telephonePortable);
                         const hasEmail = Boolean(member.email && member.email.includes('@'));
-                        const mailSubject = `Tennis Club de Muzillac (TCM) - Régularisation de votre cotisation 2026/2027`;
+                        const mailSubject = buildRelanceEmailSubject(activeTemplate);
 
                         return (
                           <div className="space-y-3">
                             <div className="flex items-center justify-between gap-2 flex-wrap">
-                              <span className="px-2.5 py-0.5 rounded-lg bg-rose-500/20 text-rose-300 border border-rose-500/40 text-xs font-black tabular-nums">
-                                Montant personnalisé : {montantAbs} €
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => resetRelanceText(member.id, relanceChannel)}
-                                className="text-[11px] text-zinc-400 hover:text-white flex items-center gap-1 cursor-pointer"
-                              >
-                                <RotateCcw className="w-3 h-3" />
-                                <span>Texte par défaut</span>
-                              </button>
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span className="px-2.5 py-0.5 rounded-lg bg-rose-500/20 text-rose-300 border border-rose-500/40 text-xs font-black tabular-nums">
+                                  Montant : {montantStr} €
+                                </span>
+                                <span className="px-2 py-0.5 rounded-lg bg-zinc-800/80 text-zinc-300 border border-zinc-700 text-[11px] font-semibold">
+                                  {RELANCE_TEMPLATE_META[activeTemplate].shortLabel}
+                                </span>
+                              </div>
+                              <div className="flex items-center gap-2">
+                                <a
+                                  href={RIB_PDF_PATH}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="px-2 py-0.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/35 text-[11px] font-bold flex items-center gap-1"
+                                >
+                                  <FileDown className="w-3 h-3" />
+                                  <span>RIB PDF</span>
+                                </a>
+                                <button
+                                  type="button"
+                                  onClick={() => resetRelanceText(member.id, relanceChannel)}
+                                  className="text-[11px] text-zinc-400 hover:text-white flex items-center gap-1 cursor-pointer"
+                                >
+                                  <RotateCcw className="w-3 h-3" />
+                                  <span>Texte par défaut</span>
+                                </button>
+                              </div>
                             </div>
 
                             <textarea
-                              rows={relanceChannel === 'email' ? 7 : 5}
+                              rows={relanceChannel === 'email' ? 8 : 7}
                               value={relanceText}
                               onChange={(e) =>
                                 handleRelanceTextChange(member.id, relanceChannel, e.target.value)
@@ -665,7 +663,7 @@ export const BatchMessageModal: React.FC<BatchMessageModalProps> = ({
                                     className="flex-1 min-h-[44px] px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs sm:text-sm font-black transition flex items-center justify-center gap-2 shadow-md shadow-sky-950/40"
                                   >
                                     <MessageSquare className="w-4 h-4" />
-                                    <span>SMS à {member.nomPrenom} ({montantAbs} €)</span>
+                                    <span>SMS à {member.nomPrenom} ({montantStr} €)</span>
                                   </a>
                                 ) : (
                                   <span className="flex-1 min-h-[44px] px-4 py-2 rounded-xl bg-zinc-800 text-zinc-400 text-xs font-bold flex items-center justify-center gap-2">
@@ -685,7 +683,7 @@ export const BatchMessageModal: React.FC<BatchMessageModalProps> = ({
                                     className="flex-1 min-h-[44px] px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs sm:text-sm font-black transition flex items-center justify-center gap-2 shadow-md shadow-emerald-950/40"
                                   >
                                     <MessageCircle className="w-4 h-4" />
-                                    <span>WhatsApp ({montantAbs} €)</span>
+                                    <span>WhatsApp ({montantStr} €)</span>
                                     <ExternalLink className="w-3.5 h-3.5" />
                                   </a>
                                 ) : (
@@ -704,7 +702,7 @@ export const BatchMessageModal: React.FC<BatchMessageModalProps> = ({
                                     className="flex-1 min-h-[44px] px-4 py-2 rounded-xl bg-orange-600 hover:bg-orange-500 text-white text-xs sm:text-sm font-black transition flex items-center justify-center gap-2 shadow-md shadow-orange-950/40"
                                   >
                                     <Mail className="w-4 h-4" />
-                                    <span>Email à {member.email} ({montantAbs} €)</span>
+                                    <span>Email à {member.email} ({montantStr} €)</span>
                                   </a>
                                 ) : (
                                   <span className="flex-1 min-h-[44px] px-4 py-2 rounded-xl bg-zinc-800 text-zinc-400 text-xs font-bold flex items-center justify-center gap-2">

@@ -12,7 +12,7 @@ export const INITIAL_CLUB_INFO: ClubInfo = {
   codePostal: '56190',
   ville: 'Muzillac',
   email: 'tennisclubmuzillac@gmail.com',
-  telephone: '02 97 41 67 80',
+  telephone: '02 97 41 58 90',
   siteWeb: 'https://tennis-club-muzillac.fr',
   president: 'Raphaël EVAIN',
   signataireNom: 'Raphaël EVAIN',
@@ -87,6 +87,7 @@ export const INITIAL_CLUB_INFO: ClubInfo = {
   badgeAccesVisible: true,
   modalitesPaiement: "Paiement échelonné possible par chèque et par CB via HelloAsso (depuis votre panier sur votre compte Ten'Up pour régler cotisation et licence FFT). Chèques vacances ANCV et Pass'Sport acceptés.",
   helloAssoUrl: "https://www.helloasso.com/associations/muzillac-tennis-club",
+  ribIban: 'FR76 1558 9569 2000 9660 1504 467',
   rna: 'W563001859',
   siret: '439 123 456 00012',
 };

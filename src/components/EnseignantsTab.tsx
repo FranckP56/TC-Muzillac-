@@ -27,6 +27,7 @@ import {
 } from 'lucide-react';
 import { Adherent, ClubInfo, Enseignant, UserRole } from '../types/tennis';
 import { AttestationModal } from './AttestationModal';
+import { RelanceModal } from './RelanceModal';
 import { useLongPressSelection } from '../hooks/useLongPressSelection';
 import { SelectionActionBar } from './SelectionActionBar';
 import { BatchMessageModal, BatchModalMode } from './BatchMessageModal';
@@ -97,8 +98,6 @@ export const EnseignantsTab: React.FC<EnseignantsTabProps> = ({
 
   // Modale de relance de paiement
   const [relanceAdherent, setRelanceAdherent] = useState<Adherent | null>(null);
-  const [copiedRelanceSms, setCopiedRelanceSms] = useState(false);
-  const [copiedRelanceMail, setCopiedRelanceMail] = useState(false);
 
   // Modale d'attestation de paiement & licence (Admin / Bureau uniquement)
   const [attestationAdherent, setAttestationAdherent] = useState<Adherent | null>(null);
@@ -282,18 +281,6 @@ export const EnseignantsTab: React.FC<EnseignantsTabProps> = ({
       nonAffectesCount: nonAffectesList.length,
     };
   }, [elevesEnCours, nonAffectesList]);
-
-  // Générateur du texte SMS de relance de paiement
-  const generateRelanceSmsText = (adh: Adherent) => {
-    const montantAbs = Math.abs(adh.soldeDu);
-    return `Bonjour ${adh.nomPrenom}, le Tennis Club de Muzillac vous informe qu'un solde de ${montantAbs}€ reste dû pour votre inscription tennis saison 2026/2027. Merci de régulariser par virement ou chèque à l'ordre du TCM. Infos : ${clubInfo.telephone}. Sportivement, le TCM.`;
-  };
-
-  // Générateur du texte Email de relance de paiement
-  const generateRelanceMailText = (adh: Adherent) => {
-    const montantAbs = Math.abs(adh.soldeDu);
-    return `Bonjour ${adh.nomPrenom},\n\nSauf erreur de notre part, votre compte adhérent au Tennis Club de Muzillac présente un solde restant dû de ${montantAbs} € pour votre inscription / cours de tennis de la saison sportive 2026/2027.\n\nNous vous remercions de bien vouloir procéder à la régularisation de ce montant :\n- Par virement bancaire sur le compte du TCM\n- Par chèque à l'ordre du Tennis Club de Muzillac déposé au club-house\n- En espèces lors des permanences du mercredi ou samedi\n\nSi vous avez déjà effectué ce règlement récemment, merci de ne pas tenir compte de ce message.\n\nRestant à votre disposition,\nBien sportivement,\n\nL'équipe des Enseignants et le Bureau du Tennis Club de Muzillac\n${clubInfo.telephone} • ${clubInfo.email}\n${clubInfo.adresse}, ${clubInfo.codePostal} ${clubInfo.ville}`;
-  };
 
   return (
     <div className="space-y-6">
@@ -878,117 +865,11 @@ export const EnseignantsTab: React.FC<EnseignantsTabProps> = ({
 
       {/* ==================== MODAL DE RELANCE DE PAIEMENT ==================== */}
       {relanceAdherent && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-sm">
-          <div className="relative w-full max-w-xl bg-[#141820] border border-[#272e3b] rounded-3xl shadow-2xl p-5 sm:p-6 space-y-4 max-h-[90vh] overflow-y-auto">
-            
-            <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
-              <div className="flex items-center space-x-2.5">
-                <div className="w-9 h-9 rounded-xl bg-rose-500/20 text-rose-400 flex items-center justify-center font-bold">
-                  <Send className="w-4 h-4" />
-                </div>
-                <div>
-                  <h3 className="font-heading font-black text-white text-base">
-                    Relancer le Paiement
-                  </h3>
-                  <p className="text-xs text-zinc-400">
-                    {relanceAdherent.nomPrenom} • Solde dû : <strong className="text-rose-400">{Math.abs(relanceAdherent.soldeDu)} €</strong>
-                  </p>
-                </div>
-              </div>
-              <button
-                onClick={() => setRelanceAdherent(null)}
-                className="p-1.5 rounded-xl bg-zinc-800 text-zinc-400 hover:text-white transition"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            {/* Modèle SMS */}
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-white flex items-center gap-1.5">
-                  <MessageSquare className="w-3.5 h-3.5 text-sky-400" />
-                  <span>Message SMS (Court & Efficace)</span>
-                </span>
-                {relanceAdherent.telephonePortable && (
-                  <span className="text-[11px] text-zinc-400 font-mono">
-                    {relanceAdherent.telephonePortable}
-                  </span>
-                )}
-              </div>
-
-              <div className="p-3 bg-[#0f1217] rounded-xl border border-zinc-800 text-xs text-zinc-300 leading-relaxed select-all">
-                {generateRelanceSmsText(relanceAdherent)}
-              </div>
-
-              <div className="flex items-center gap-2">
-                {relanceAdherent.telephonePortable && (
-                  <a
-                    href={`sms:${relanceAdherent.telephonePortable}?body=${encodeURIComponent(generateRelanceSmsText(relanceAdherent))}`}
-                    className="flex-1 py-2 px-3 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer"
-                  >
-                    <Send className="w-3.5 h-3.5" />
-                    <span>Ouvrir l'application SMS</span>
-                  </a>
-                )}
-                <button
-                  onClick={() => {
-                    navigator.clipboard.writeText(generateRelanceSmsText(relanceAdherent));
-                    setCopiedRelanceSms(true);
-                    setTimeout(() => setCopiedRelanceSms(false), 2000);
-                  }}
-                  className="py-2 px-3 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-xs font-bold transition flex items-center gap-1 cursor-pointer"
-                >
-                  {copiedRelanceSms ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
-                  <span>{copiedRelanceSms ? 'Copié !' : 'Copier SMS'}</span>
-                </button>
-              </div>
-            </div>
-
-            {/* Modèle Email */}
-            <div className="space-y-2 pt-2 border-t border-zinc-800">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-white flex items-center gap-1.5">
-                  <Mail className="w-3.5 h-3.5 text-amber-400" />
-                  <span>Email de Relance Détaillé</span>
-                </span>
-                {relanceAdherent.email && (
-                  <span className="text-[11px] text-zinc-400">
-                    {relanceAdherent.email}
-                  </span>
-                )}
-              </div>
-
-              <div className="p-3 bg-[#0f1217] rounded-xl border border-zinc-800 text-[11px] text-zinc-300 leading-relaxed select-all whitespace-pre-wrap max-h-40 overflow-y-auto">
-                {generateRelanceMailText(relanceAdherent)}
-              </div>
-
-              <div className="flex items-center gap-2">
-                {relanceAdherent.email && (
-                  <a
-                    href={`mailto:${relanceAdherent.email}?subject=${encodeURIComponent('Tennis Club de Muzillac - Régularisation de votre cotisation 2026/2027')}&body=${encodeURIComponent(generateRelanceMailText(relanceAdherent))}`}
-                    className="flex-1 py-2 px-3 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer"
-                  >
-                    <Mail className="w-3.5 h-3.5" />
-                    <span>Ouvrir l'application Mail</span>
-                  </a>
-                )}
-                <button
-                  onClick={() => {
-                    navigator.clipboard.writeText(generateRelanceMailText(relanceAdherent));
-                    setCopiedRelanceMail(true);
-                    setTimeout(() => setCopiedRelanceMail(false), 2000);
-                  }}
-                  className="py-2 px-3 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-xs font-bold transition flex items-center gap-1 cursor-pointer"
-                >
-                  {copiedRelanceMail ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
-                  <span>{copiedRelanceMail ? 'Copié !' : 'Copier Email'}</span>
-                </button>
-              </div>
-            </div>
-
-          </div>
-        </div>
+        <RelanceModal
+          adherent={relanceAdherent}
+          clubInfo={clubInfo}
+          onClose={() => setRelanceAdherent(null)}
+        />
       )}
 
       {/* ==================== MODAL ATTESTATION DE PAIEMENT & LICENCE (BUREAU / ADMIN UNIQUEMENT) ==================== */}

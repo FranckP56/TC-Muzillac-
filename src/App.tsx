@@ -82,12 +82,15 @@ import { formatFrenchPhoneNumber } from './utils/phoneUtils';
 const sanitizeLoadedTarifs = (info: ClubInfo): ClubInfo => {
   if (!info) return info;
   const fixedInfo = { ...info };
-  if (
-    !fixedInfo.modalitesPaiement ||
-    !fixedInfo.modalitesPaiement.includes('HelloAsso') ||
-    fixedInfo.modalitesPaiement === "Paiement échelonné possible par chèque et par CB via HelloAsso. Chèques vacances ANCV et Pass'Sport acceptés."
-  ) {
+  if (!fixedInfo.modalitesPaiement || !fixedInfo.modalitesPaiement.trim()) {
     fixedInfo.modalitesPaiement = "Paiement échelonné possible par chèque et par CB via HelloAsso (depuis votre panier sur votre compte Ten'Up pour régler cotisation et licence FFT). Chèques vacances ANCV et Pass'Sport acceptés.";
+  }
+  const phoneDigits = (fixedInfo.telephone || '').replace(/\D/g, '');
+  if (!phoneDigits || phoneDigits === '0297416780') {
+    fixedInfo.telephone = '02 97 41 58 90';
+  }
+  if (!fixedInfo.ribIban || !fixedInfo.ribIban.trim()) {
+    fixedInfo.ribIban = 'FR76 1558 9569 2000 9660 1504 467';
   }
   if (!fixedInfo.helloAssoUrl || fixedInfo.helloAssoUrl.includes('associations/tennis-club-muzillac')) {
     fixedInfo.helloAssoUrl = "https://www.helloasso.com/associations/muzillac-tennis-club";

@@ -188,7 +188,7 @@ export const TutosInfosTab: React.FC<TutosInfosTabProps> = ({
           {
             num: '02',
             titre: "Règlement par chèque (1 à 3 fois sans frais)",
-            detail: `Vous pouvez déposer un ou plusieurs chèques à l'ordre du « ${clubNom} » lors des permanences au club-house (encaissements échelonnés possibles en début de saison).`,
+            detail: `Vous pouvez déposer un ou plusieurs chèques à l'ordre du « ${clubNom} » dans la boîte aux lettres du club située à l'intérieur de la salle pendant les heures de cours (encaissements échelonnés possibles en début de saison).`,
           },
           {
             num: '03',
